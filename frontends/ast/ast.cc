@@ -1741,6 +1741,14 @@ void AstModule::expand_interfaces(RTLIL::Design *design, const dict<RTLIL::IdStr
 						std::string interface_type = res.first;
 						std::string interface_modport = res.second; // Is "", if no modport
 						IdString interface_type_ref = design->twines().find(interface_type);
+						if (design->module(interface_type_ref) == nullptr) {
+							// With deferred reading (like `read -formal') the interface may not be derived yet
+							RTLIL::Module *abstract_intf = design->module(design->twines().find("$abstract" + interface_type));
+							if (abstract_intf == nullptr)
+								ch2->input_error("Interface `%s' of port `%s' not found.\n",
+										RTLIL::unescape_id(interface_type), RTLIL::unescape_id(name_port));
+							interface_type_ref = abstract_intf->derive(design, {});
+						}
 						if (design->module(interface_type_ref) != nullptr) {
 							// Add a cell to the module corresponding to the interface port such that
 							// it can further propagated down if needed:

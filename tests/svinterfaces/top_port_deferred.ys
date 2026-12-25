@@ -1,0 +1,26 @@
+# An interface as port of the top module, with deferred reading: the members were missing, so the
+# signals were undriven and only one bit wide, and the comparison was constant
+read_verilog -sv -defer <<EOT
+interface intf; logic foo; logic [1:0] bar; modport mp (input foo, bar); endinterface
+module top(input logic clk, intf.mp i, intf j, output logic y, z);
+	assign y = i.foo && i.bar == 2;
+	assign z = j.bar == 3;
+endmodule
+EOT
+hierarchy -top top
+proc
+opt_clean
+select -assert-count 1 top/i:i.foo
+select -assert-count 1 top/i:i.bar top/i:i.bar s:2 %i
+select -assert-count 2 top/t:$eq
+sat -verify -seq 0 -set i.foo 1 -set i.bar 2 -prove y 1 top
+sat -falsify -seq 0 -prove y 0 top
+
+design -reset
+logger -expect error "Interface `missing' of port `i' not found" 1
+read_verilog -sv <<EOT
+module top(missing i, output logic y);
+	assign y = i.foo;
+endmodule
+EOT
+hierarchy -top top
