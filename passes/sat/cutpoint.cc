@@ -53,6 +53,33 @@ struct CutpointPass : public Pass {
 		log("Replace all instances of blackboxes in the design with a formal cut point.\n");
 		log("\n");
 	}
+	// A cut point can have any value, also in the first step
+	static void remove_init(RTLIL::Module *module, const SigMap &sigmap, const pool<SigBit> &bits)
+	{
+		for (auto wire : module->wires()) {
+			auto it = wire->attributes.find(ID::init);
+			if (it == wire->attributes.end())
+				continue;
+			std::vector<State> init = it->second.to_bits();
+			bool changed = false, defined = false;
+			for (int i = 0; i < GetSize(init); i++) {
+				if (i < GetSize(wire) && init[i] != State::Sx && bits.count(sigmap(SigBit(wire, i)))) {
+					init[i] = State::Sx;
+					changed = true;
+				}
+				if (init[i] != State::Sx)
+					defined = true;
+			}
+			if (!changed)
+				continue;
+			log("Removing the initial value of cut point %s.%s.\n", module, wire);
+			if (defined)
+				wire->attributes[ID::init] = Const(init);
+			else
+				wire->attributes.erase(ID::init);
+		}
+	}
+
 	void execute(std::vector<std::string> args, RTLIL::Design *design) override
 	{
 		bool flag_undef = false;
@@ -102,13 +129,15 @@ struct CutpointPass : public Pass {
 				for (auto wire : module->wires())
 					if (wire->port_output)
 						output_wires.push_back(wire);
+				for (auto wire : module->wires())
+					wire->attributes.erase(ID::init);
 				for (auto wire : output_wires)
 					module->connect(wire, flag_undef ? Const(State::Sx, GetSize(wire)) : module->Anyseq(NEW_ID, GetSize(wire)));
 				continue;
 			}
 
 			SigMap sigmap(module);
-			pool<SigBit> cutpoint_bits;
+			pool<SigBit> cutpoint_bits, cell_bits;
 
 			pool<SigBit> wire_drivers;
 			for (auto cell : module->cells())
@@ -139,6 +168,9 @@ struct CutpointPass : public Pass {
 								}
 
 						if (do_cut) {
+							for (auto bit : sigmap(conn.second))
+								if (bit.wire)
+									cell_bits.insert(bit);
 							module->connect(conn.second, flag_undef ? Const(State::Sx, GetSize(conn.second)) : module->Anyseq(NEW_ID, GetSize(conn.second)));
 							if (cell->input(conn.first)) {
 								log_debug("  Treating inout port '%s' as output.\n", PooledName(design, conn.first).unescape());
@@ -174,6 +206,7 @@ struct CutpointPass : public Pass {
 				if (wire->port_output) {
 					log("Making output wire %s.%s a cutpoint.\n", module, wire);
 					Wire *new_wire = module->addWire(NEW_ID, wire);
+					new_wire->attributes.erase(ID::init);
 					module->swap_names(wire, new_wire);
 					module->connect(new_wire, flag_undef ? Const(State::Sx, GetSize(new_wire)) : module->Anyseq(NEW_ID, GetSize(new_wire)));
 					wire->port_id = 0;
@@ -186,8 +219,13 @@ struct CutpointPass : public Pass {
 					cutpoint_bits.insert(bit);
 			}
 
+			if (!cell_bits.empty())
+				remove_init(module, sigmap, cell_bits);
+
 			if (!cutpoint_bits.empty())
 			{
+				remove_init(module, sigmap, cutpoint_bits);
+
 				for (auto cell : module->cells()) {
 					for (auto &conn : cell->connections()) {
 						if (!cell->output(conn.first))
