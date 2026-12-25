@@ -504,6 +504,9 @@ struct EvalContext {
 	// is static, automatic, or is part of an expression casted to `const`
 	bool in_sva_expression = false;
 
+	// Values of the local variables of the current property
+	hashlib::dict<const ast::Symbol *, ir::Value> sva_locals;
+
 	friend class EnterAutomaticScopeGuard;
 };
 

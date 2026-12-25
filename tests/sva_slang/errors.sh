@@ -1,0 +1,39 @@
+#!/bin/bash
+# errors.sh yosys: unsupported or wrong properties have to be rejected
+Y=${1:-yosys}; T=$(mktemp -d); trap 'rm -rf $T' EXIT; n=0; bad=0
+while IFS='|' read -r expect code; do
+	[ -z "$code" ] && continue
+	n=$((n + 1))
+	printf 'module top (input clk, clk2, a, b, c, input [3:0] d);\n%s\nendmodule\n' "$(echo "$code" | tr '@@' '@@')" > $T/$n.sv
+	out=$(timeout 60 $Y -p "read_slang --top top $T/$n.sv" </dev/null 2>&1); rc=$?
+	if [ $rc = 0 ] || ! echo "$out" | grep -qE "ERROR: .*($expect)"; then
+		echo "BAD rc=$rc: $code"; echo "$out" | grep ERROR | head -3; bad=1
+	fi
+done <<'LIST'
+one clock|p: assert property (@(posedge clk) a ##1 @(posedge clk2) b);
+one clock|p: assert property (@(posedge clk) a |=> @(negedge clk) b);
+one clock|always @(posedge clk) p: assert property (@(posedge clk2) a |=> b);
+single clock edge|p: assert property (a |=> b);
+single clock edge|always @* p: assert property (a |=> b);
+single clock edge|initial p: assert property (a |=> b);
+recursive|property r(x); x and (1 |=> r(x)); endproperty p: assert property (@(posedge clk) r(a));
+strong and weak|p: assert property (@(posedge clk) a |-> s_eventually always b);
+local variable|property q; logic [3:0] x; (a, x = d) |=> d == x; endproperty p: assume property (@(posedge clk) q);
+local variable|property q; logic [3:0] x; (a, x = d) ##1 d == x; endproperty p: assert property (@(posedge clk) q);
+local variable|property q; logic [3:0] x; (a, x = d) [*2] |=> d == x; endproperty p: assert property (@(posedge clk) q);
+local variable|property q; logic [3:0] x; (a, x = d) ##1 (b, x = d) |=> d == x; endproperty p: assert property (@(posedge clk) q);
+local variable|property q; logic [3:0] x; ((a, x = d) or (b, x = d)) |=> d == x; endproperty p: assert property (@(posedge clk) q);
+local variable|property q; logic [3:0] x = d; a |=> d == x; endproperty p: assert property (@(posedge clk) q);
+local variable|property q; logic [3:0] x; a |=> d == x; endproperty p: assert property (@(posedge clk) q);
+local variable|property q; logic [3:0] x; ((a, x = d) |=> d == x) and d == x; endproperty p: assert property (@(posedge clk) q);
+assignment|property q; logic [3:0] x; (a, x += d) |=> d == x; endproperty p: assert property (@(posedge clk) q);
+call|p: assert property (@(posedge clk) (a, $display("x")) |=> b);
+matched|sequence s; @(posedge clk2) a ##1 b; endsequence p: assert property (@(posedge clk) s.matched);
+edge|p: assert property (@(clk) a |=> b);
+edge|p: assert property (@(edge clk) a |=> b);
+.|p: assert property (@(posedge clk or posedge clk2) a |=> b);
+[Dd]isable|property q; disable iff (c) a; endproperty p: assert property (@(posedge clk) b |-> q);
+empty|p: assert property (@(posedge clk) a [*0]);
+too|p: assert property (@(posedge clk) first_match((a [*1:300]) ##1 (b [*1:300]) ##1 (c [*1:300])) |=> b);
+LIST
+echo "$n cases"; exit $bad

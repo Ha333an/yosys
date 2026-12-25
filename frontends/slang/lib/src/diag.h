@@ -88,6 +88,7 @@ extern slang::DiagCode SVAFeatureUnsupported;
 extern slang::DiagCode SVAMultiClockUnsupported;
 extern slang::DiagCode SVARequiresClock;
 extern slang::DiagCode SVANeverFails;
+extern slang::DiagCode SVALocalVariableUnassigned;
 extern slang::DiagCode IsUnknownAlwaysFalse;
 extern slang::DiagCode SVANeverCovered;
 extern slang::DiagCode SVALiveness;

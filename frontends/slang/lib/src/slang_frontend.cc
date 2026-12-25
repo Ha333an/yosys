@@ -1445,6 +1445,16 @@ ir::Value EvalContext::operator()(ast::Expression const &expr)
 				return (*this)(*modport_port.getConnectionExpr());
 			}
 
+			if (symbol.kind == ast::SymbolKind::LocalAssertionVar) {
+				auto found = sva_locals.find(&symbol);
+				if (found == sva_locals.end()) {
+					netlist.add_diag(diag::SVALocalVariableUnassigned, expr.sourceRange) << symbol.name;
+					goto error;
+				}
+				ret = found->second;
+				break;
+			}
+
 			ast_invariant(symbol, ast::ValueSymbol::isKind(symbol.kind));
 			Variable variable1 = variable(symbol.as<ast::ValueSymbol>());
 			assert_invariant((bool) variable1);

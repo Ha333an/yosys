@@ -75,8 +75,11 @@ struct PropertyParts {
 
 	static bool is_plain(const ast::AssertionInstanceExpression &instance)
 	{
-		if (instance.isRecursiveProperty || !instance.localVars.empty())
+		if (instance.isRecursiveProperty)
 			return false;
+		for (auto variable : instance.localVars)
+			if (variable->getInitializer())
+				return false;
 		for (auto &[formal, arg] : instance.arguments)
 			if (formal->isLocalVar())
 				return false;
@@ -104,6 +107,11 @@ public:
 		: procedural(procedural), netlist(procedural.netlist), default_strong(default_strong), range(range)
 	{}
 
+	~PropertyTranslator() { forget_locals(0); }
+
+	enum class Polarity { Positive, Negative, Unknown };
+	bool allow_locals = false;
+
 	Prop condition(const ast::Expression &expr)
 	{
 		return net_condition(netlist.ReduceBool(procedural.eval.sva(expr)));
@@ -122,7 +130,8 @@ public:
 		return engine.atom((int)atoms.size() - 1);
 	}
 
-	Prop property(const ast::AssertionExpr &expr)
+	// The polarity tells if the property is negated by the operators around it
+	Prop property(const ast::AssertionExpr &expr, Polarity polarity)
 	{
 		RangeGuard guard(*this, expr);
 
@@ -130,55 +139,55 @@ public:
 		case ast::AssertionExprKind::Simple: {
 			auto &simple = expr.as<ast::SimpleAssertionExpr>();
 			if (auto instance = get_instance(expr); instance && !simple.repetition)
-				return property(instance_body(*instance));
+				return property(instance_body(*instance), polarity);
 			if (!simple.repetition)
 				return condition(simple.expr);
-			return weak_or_strong(sequence(expr), default_strong);
+			return weak_or_strong(matched_sequence(expr, polarity), default_strong);
 		}
 		case ast::AssertionExprKind::SequenceConcat:
 		case ast::AssertionExprKind::SequenceWithMatch:
 		case ast::AssertionExprKind::FirstMatch:
-			return weak_or_strong(sequence(expr), default_strong);
+			return weak_or_strong(matched_sequence(expr, polarity), default_strong);
 
 		case ast::AssertionExprKind::StrongWeak: {
 			auto &sw = expr.as<ast::StrongWeakAssertionExpr>();
-			return weak_or_strong(sequence(sw.expr),
+			return weak_or_strong(matched_sequence(sw.expr, polarity),
 								  sw.strength == ast::StrongWeakAssertionExpr::Strong);
 		}
 		case ast::AssertionExprKind::Clocking: {
 			auto &clocking = expr.as<ast::ClockingAssertionExpr>();
 			check_clock(clocking.clocking);
-			return property(clocking.expr);
+			return property(clocking.expr, polarity);
 		}
 		case ast::AssertionExprKind::Unary:
-			return unary(expr.as<ast::UnaryAssertionExpr>());
+			return unary(expr.as<ast::UnaryAssertionExpr>(), polarity);
 		case ast::AssertionExprKind::Binary:
-			return binary(expr.as<ast::BinaryAssertionExpr>());
+			return binary(expr.as<ast::BinaryAssertionExpr>(), polarity);
 
 		case ast::AssertionExprKind::Abort: {
 			auto &abort = expr.as<ast::AbortAssertionExpr>();
 			Prop cond = condition(abort.condition);
-			Prop body = property(abort.expr);
+			Prop body = property(abort.expr, polarity);
 			return abort.action == ast::AbortAssertionExpr::Accept
 				? engine.prop_accept_on(cond, body) : engine.prop_reject_on(cond, body);
 		}
 		case ast::AssertionExprKind::Conditional: {
 			auto &conditional = expr.as<ast::ConditionalAssertionExpr>();
 			Prop cond = condition(conditional.condition);
-			Prop if_true = property(conditional.ifExpr);
-			Prop if_false = conditional.elseExpr ? property(*conditional.elseExpr) : SvaEngine::True;
+			Prop if_true = property(conditional.ifExpr, polarity);
+			Prop if_false = conditional.elseExpr ? property(*conditional.elseExpr, polarity) : SvaEngine::True;
 			return if_else(cond, if_true, if_false);
 		}
 		case ast::AssertionExprKind::Case: {
 			auto &case_ = expr.as<ast::CaseAssertionExpr>();
 			ir::Value value = procedural.eval.sva(case_.expr);
-			Prop ret = case_.defaultCase ? property(*case_.defaultCase) : SvaEngine::True;
+			Prop ret = case_.defaultCase ? property(*case_.defaultCase, polarity) : SvaEngine::True;
 			for (size_t i = case_.items.size(); i-- > 0;) {
 				Prop cond = SvaEngine::False;
 				for (auto item : case_.items[i].expressions)
 					cond = engine.prop_or(cond, net_condition(
 							netlist.Eq(value, procedural.eval.sva(*item))));
-				ret = if_else(cond, property(*case_.items[i].body), ret);
+				ret = if_else(cond, property(*case_.items[i].body, polarity), ret);
 			}
 			return ret;
 		}
@@ -196,8 +205,10 @@ public:
 		switch (expr.kind) {
 		case ast::AssertionExprKind::Simple: {
 			auto &simple = expr.as<ast::SimpleAssertionExpr>();
-			if (auto instance = get_instance(expr))
+			if (auto instance = get_instance(expr)) {
+				NoAssignments guard(*this, simple.repetition.has_value());
 				return repeat(sequence(instance_body(*instance)), simple.repetition);
+			}
 
 			Prop cond = condition(simple.expr);
 			if (simple.repetition) {
@@ -230,15 +241,17 @@ public:
 		}
 		case ast::AssertionExprKind::SequenceWithMatch: {
 			auto &with_match = expr.as<ast::SequenceWithMatchExpr>();
-			if (!with_match.matchItems.empty())
-				unsupported("assignments and calls attached to a sequence");
-			return repeat(sequence(with_match.expr), with_match.repetition);
+			NoAssignments guard(*this, with_match.repetition.has_value());
+			Seq seq = repeat(sequence(with_match.expr), with_match.repetition);
+			return assignments(seq, with_match.matchItems);
 		}
 		case ast::AssertionExprKind::FirstMatch: {
 			auto &first_match = expr.as<ast::FirstMatchAssertionExpr>();
+			NoAssignments guard(*this, true);
+			Seq seq = engine.seq_first_match(sequence(first_match.seq));
 			if (!first_match.matchItems.empty())
-				unsupported("assignments and calls attached to a sequence");
-			return engine.seq_first_match(sequence(first_match.seq));
+				unsupported("assignment or call as part of first_match");
+			return seq;
 		}
 		case ast::AssertionExprKind::Clocking: {
 			auto &clocking = expr.as<ast::ClockingAssertionExpr>();
@@ -248,8 +261,9 @@ public:
 		case ast::AssertionExprKind::Binary: {
 			auto &binary = expr.as<ast::BinaryAssertionExpr>();
 			using Op = ast::BinaryAssertionOperator;
+			NoAssignments guard(*this, true);
 			if (binary.op == Op::Throughout) {
-				Prop cond = property(binary.left);
+				Prop cond = property(binary.left, Polarity::Unknown);
 				if (!engine.is_condition(cond))
 					unsupported("sequence on the left side of 'throughout'");
 				return engine.seq_throughout(cond, sequence(binary.right));
@@ -284,7 +298,7 @@ public:
 			using Op = ast::BinaryAssertionOperator;
 			if (binary.op == Op::OverlappedImplication || binary.op == Op::NonOverlappedImplication)
 				return engine.prop_exists(
-					antecedent(binary.left, binary.op == Op::NonOverlappedImplication),
+					antecedent(binary.left, binary.op == Op::NonOverlappedImplication, Polarity::Unknown),
 					non_vacuous(binary.right), true);
 		}
 		return SvaEngine::True;
@@ -316,8 +330,41 @@ public:
 		if (instance.isRecursiveProperty)
 			unsupported("recursive property");
 		if (!PropertyParts::is_plain(instance))
-			unsupported("local variables of sequences and properties");
+			unsupported("local variable with an initial value, or as an argument");
 		return instance.body;
+	}
+
+	// Assignments to local variables at the end of the matches of a sequence
+	//
+	// The variable is replaced with a constant which can have any value, and
+	// only the matches where the assigned value is equal to it are followed.
+	// As the solver looks for a constant for which the property fails, this
+	// covers all the values, but only if all the matches are of interest.
+	Seq assignments(Seq seq, std::span<const ast::Expression *const> items)
+	{
+		for (auto item : items) {
+			const ast::Symbol *symbol = nullptr;
+			if (item->kind == ast::ExpressionKind::Assignment) {
+				auto &assign = item->as<ast::AssignmentExpression>();
+				if (!assign.isCompound() && ast::NamedValueExpression::isKind(assign.left().kind))
+					symbol = &assign.left().as<ast::NamedValueExpression>().symbol;
+			}
+			if (!symbol || symbol->kind != ast::SymbolKind::LocalAssertionVar)
+				unsupported("this kind of assignment or call attached to a sequence");
+			if (!assignments_allowed)
+				unsupported("assignment of a local variable at this place (only possible in assertions, "
+							"on the left side of an implication, without repetition or operators other than ##)");
+			if (procedural.eval.sva_locals.count(symbol))
+				unsupported("more than one assignment of a local variable");
+
+			ir::Value value = procedural.eval.sva(item->as<ast::AssignmentExpression>().right());
+			auto &backend = *netlist.backend;
+			ir::Value constant = backend.canvas->Anyconst(backend.new_id("sva_local"), (int)value.size());
+			seq = engine.seq_fusion(seq, engine.seq_condition(net_condition(netlist.Eq(value, constant))));
+			procedural.eval.sva_locals[symbol] = constant;
+			locals.push_back(symbol);
+		}
+		return seq;
 	}
 
 	[[noreturn]] void unsupported(const char *what)
@@ -333,6 +380,21 @@ private:
 	bool default_strong;
 	// Location for the diagnostics
 	slang::SourceRange range;
+	// Assignments of local variables are possible at the current place
+	bool assignments_allowed = false;
+	std::vector<const ast::Symbol *> locals;
+
+	struct NoAssignments {
+		PropertyTranslator &translator;
+		bool saved;
+		NoAssignments(PropertyTranslator &translator, bool active)
+			: translator(translator), saved(translator.assignments_allowed)
+		{
+			if (active)
+				translator.assignments_allowed = false;
+		}
+		~NoAssignments() { translator.assignments_allowed = saved; }
+	};
 
 	struct RangeGuard {
 		PropertyTranslator &translator;
@@ -412,18 +474,55 @@ private:
 								 engine.seq_condition(SvaEngine::True));
 	}
 
-	Seq antecedent(const ast::AssertionExpr &expr, bool next_tick)
+	// Local variables are only visible in the property after the sequence
+	// where they were assigned
+	void forget_locals(size_t count)
 	{
+		while (locals.size() > count) {
+			procedural.eval.sva_locals.erase(locals.back());
+			locals.pop_back();
+		}
+	}
+
+	struct LocalScope {
+		PropertyTranslator &translator;
+		size_t count;
+		LocalScope(PropertyTranslator &translator)
+			: translator(translator), count(translator.locals.size())
+		{}
+		~LocalScope() { translator.forget_locals(count); }
+	};
+
+	static Polarity opposite(Polarity polarity)
+	{
+		return polarity == Polarity::Positive ? Polarity::Negative :
+			   polarity == Polarity::Negative ? Polarity::Positive : Polarity::Unknown;
+	}
+
+	// Sequence which has to match for the property to hold
+	Seq matched_sequence(const ast::AssertionExpr &expr, Polarity polarity)
+	{
+		LocalScope scope(*this);
+		return antecedent(expr, false, opposite(polarity));
+	}
+
+	// Sequence for which something has to hold after each of its matches, if
+	// the polarity is positive
+	Seq antecedent(const ast::AssertionExpr &expr, bool next_tick, Polarity polarity)
+	{
+		bool saved = assignments_allowed;
+		assignments_allowed = allow_locals && polarity == Polarity::Positive;
 		Seq seq = sequence(expr);
+		assignments_allowed = saved;
 		if (next_tick)
 			seq = engine.seq_concat(seq, engine.seq_condition(SvaEngine::True));
 		return seq;
 	}
 
-	Prop unary(const ast::UnaryAssertionExpr &expr)
+	Prop unary(const ast::UnaryAssertionExpr &expr, Polarity polarity)
 	{
 		using Op = ast::UnaryAssertionOperator;
-		Prop body = property(expr.expr);
+		Prop body = property(expr.expr, expr.op == Op::Not ? opposite(polarity) : polarity);
 
 		uint32_t min = 0, max = SvaEngine::Unbounded;
 		if (expr.op == Op::NextTime || expr.op == Op::SNextTime) {
@@ -449,24 +548,25 @@ private:
 		unsupported("unknown property operator");
 	}
 
-	Prop binary(const ast::BinaryAssertionExpr &expr)
+	Prop binary(const ast::BinaryAssertionExpr &expr, Polarity polarity)
 	{
 		using Op = ast::BinaryAssertionOperator;
+		LocalScope scope(*this);
 
 		switch (expr.op) {
 		case Op::Intersect:
 		case Op::Throughout:
 		case Op::Within:
-			return weak_or_strong(sequence(expr), default_strong);
+			return weak_or_strong(matched_sequence(expr, polarity), default_strong);
 		case Op::OverlappedImplication:
 		case Op::NonOverlappedImplication: {
-			Seq seq = antecedent(expr.left, expr.op == Op::NonOverlappedImplication);
-			return engine.prop_forall(seq, property(expr.right));
+			Seq seq = antecedent(expr.left, expr.op == Op::NonOverlappedImplication, polarity);
+			return engine.prop_forall(seq, property(expr.right, polarity));
 		}
 		case Op::OverlappedFollowedBy:
 		case Op::NonOverlappedFollowedBy: {
-			Seq seq = antecedent(expr.left, expr.op == Op::NonOverlappedFollowedBy);
-			return engine.prop_exists(seq, property(expr.right), true);
+			Seq seq = antecedent(expr.left, expr.op == Op::NonOverlappedFollowedBy, opposite(polarity));
+			return engine.prop_exists(seq, property(expr.right, polarity), true);
 		}
 		default:
 			break;
@@ -476,10 +576,15 @@ private:
 			// The result is the same as with two properties, unless there
 			// is an empty match
 			if (engine.seq_nullable(sequence(expr.left)) || engine.seq_nullable(sequence(expr.right)))
-				return weak_or_strong(sequence(expr), default_strong);
+				return weak_or_strong(matched_sequence(expr, polarity), default_strong);
 		}
 
-		Prop left = property(expr.left), right = property(expr.right);
+		Polarity left_polarity = polarity, right_polarity = polarity;
+		if (expr.op == Op::Implies)
+			left_polarity = opposite(polarity);
+		if (expr.op == Op::Iff)
+			left_polarity = right_polarity = Polarity::Unknown;
+		Prop left = property(expr.left, left_polarity), right = property(expr.right, right_polarity);
 		switch (expr.op) {
 		case Op::And: return engine.prop_and(left, right);
 		case Op::Or: return engine.prop_or(left, right);
@@ -758,7 +863,11 @@ static void process_property(const ast::ConcurrentAssertionStatement &statement,
 	auto &engine = translator.engine;
 
 	try {
-		Prop prop = translator.property(*parts.body);
+		// A cover statement is negated, see below. The constants for the local
+		// variables would weaken an assumption.
+		using Polarity = PropertyTranslator::Polarity;
+		translator.allow_locals = flavor != "assume";
+		Prop prop = translator.property(*parts.body, cover ? Polarity::Negative : Polarity::Positive);
 		if (cover)
 			prop = engine.prop_and(prop, translator.non_vacuous(*parts.body));
 		bool negated_weak_sequence = engine.negated_weak_sequence;

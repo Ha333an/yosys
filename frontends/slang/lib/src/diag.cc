@@ -133,6 +133,7 @@ DiagCode SVARequiresClock(DiagSubsystem::Netlist, 1202);
 DiagCode SVANeverFails(DiagSubsystem::Netlist, 1203);
 DiagCode SVALiveness(DiagSubsystem::Netlist, 1204);
 DiagCode SVANegatedWeakSequence(DiagSubsystem::Netlist, 1205);
+DiagCode SVALocalVariableUnassigned(DiagSubsystem::Netlist, 1208);
 DiagCode IsUnknownAlwaysFalse(DiagSubsystem::Netlist, 1207);
 DiagCode SVANeverCovered(DiagSubsystem::Netlist, 1206);
 DiagCode ErrorNonconstantArgument(DiagSubsystem::Netlist, 1078);
@@ -394,6 +395,9 @@ void setup_messages(slang::DiagnosticEngine &engine)
 
 	engine.setMessage(IsUnknownAlwaysFalse, "$isunknown is always false here, as undefined values are not modeled");
 	engine.setSeverity(IsUnknownAlwaysFalse, DiagnosticSeverity::Warning);
+
+	engine.setMessage(SVALocalVariableUnassigned, "local variable '{}' has no value here, as it isn't assigned before in the same sequence or implication");
+	engine.setSeverity(SVALocalVariableUnassigned, DiagnosticSeverity::Error);
 
 	engine.setMessage(SVALiveness, "this property has a part without a time limit (liveness), which is only checked in the 'live' mode of SBY");
 	engine.setSeverity(SVALiveness, DiagnosticSeverity::Warning);

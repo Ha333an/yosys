@@ -7,7 +7,6 @@
 
 #include <algorithm>
 #include <functional>
-#include <set>
 
 namespace slang_frontend {
 
@@ -68,6 +67,65 @@ bool SvaEngine::is_condition(Prop p) const
 	}
 }
 
+// Join alternatives which wait for the same sequence, and only differ in the
+// number of ticks before it, i.e. `##[1:3] s` or `##[2:5] s` is `##[1:5] s`
+void SvaEngine::merge_windows(std::set<Prop> &args)
+{
+	struct Window {
+		uint32_t min, max;
+		Prop prop;
+	};
+	std::map<std::tuple<Seq, Prop, int>, std::vector<Window>> groups;
+
+	auto is_true = [&](Seq s) {
+		return seqs[s].kind == SeqKind::Condition && seqs[s].a == True;
+	};
+	for (auto arg : args) {
+		auto &node = props[arg];
+		if (node.kind != Kind::Exists)
+			continue;
+		auto &seq = seqs[node.a];
+		Window window{0, 0, arg};
+		Seq rest = node.a;
+		if (seq.kind == SeqKind::Concat) {
+			auto &gap = seqs[seq.a];
+			if (is_true(seq.a)) {
+				window.min = window.max = 1;
+				rest = seq.b;
+			} else if (gap.kind == SeqKind::Repeat && is_true(gap.a)) {
+				window.min = gap.min;
+				window.max = gap.max;
+				rest = seq.b;
+			}
+		}
+		groups[{rest, node.b, node.flags}].push_back(window);
+	}
+
+	for (auto &[key, windows] : groups) {
+		if (windows.size() < 2)
+			continue;
+		auto [rest, prop, flags] = key;
+		std::sort(windows.begin(), windows.end(), [](const Window &a, const Window &b) {
+			return std::tie(a.min, a.max, a.prop) < std::tie(b.min, b.max, b.prop);
+		});
+		for (size_t i = 0; i < windows.size();) {
+			uint32_t min = windows[i].min, max = windows[i].max;
+			size_t end = i + 1;
+			while (end < windows.size() && (max == Unbounded || windows[end].min <= max + 1)) {
+				max = std::max(max, windows[end].max);
+				end++;
+			}
+			if (end > i + 1) {
+				for (size_t j = i; j < end; j++)
+					args.erase(windows[j].prop);
+				Seq gap = seq_repeat(seq_condition(True), min, max);
+				args.insert(prop_exists(seq_concat(gap, rest), prop, flags & 1));
+			}
+			i = end;
+		}
+	}
+}
+
 SvaEngine::Prop SvaEngine::make_nary(Kind kind, std::vector<Prop> args)
 {
 	const Prop neutral = (kind == Kind::And) ? True : False;
@@ -85,6 +143,9 @@ SvaEngine::Prop SvaEngine::make_nary(Kind kind, std::vector<Prop> args)
 		else
 			set.insert(arg);
 	}
+
+	if (kind == Kind::Or && set.size() > 1)
+		merge_windows(set);
 
 	std::vector<Prop> result;
 	for (auto arg : set) {

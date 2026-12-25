@@ -22,6 +22,7 @@
 #include <limits>
 #include <map>
 #include <optional>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <tuple>
@@ -215,6 +216,7 @@ private:
 	Prop add_prop(PropNode node);
 	Seq add_seq(SeqNode node);
 	Prop make_nary(Kind kind, std::vector<Prop> args);
+	void merge_windows(std::set<Prop> &args);
 	Prop make_next(Prop p);
 	Prop make_abort(Kind kind, Prop condition, Prop p);
 	Seq make_seq_or(std::vector<Seq> args);
