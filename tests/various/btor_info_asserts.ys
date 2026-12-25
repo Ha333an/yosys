@@ -1,0 +1,19 @@
+# The info file and the witness map name all asserts in the same order, also
+# with a single bad property for all of them.
+read_verilog -formal <<EOT
+module top(input a, input b);
+	always @* begin
+		first: assert (a);
+		second: assert (b);
+	end
+endmodule
+EOT
+prep
+async2sync
+write_btor -i btor_info_asserts.info -ywmap btor_info_asserts.ywb btor_info_asserts.btor
+write_btor -s -i btor_info_asserts_s.info -ywmap btor_info_asserts_s.ywb btor_info_asserts_s.btor
+exec -expect-return 0 -- test $(grep -c "^bad [0-9]* " btor_info_asserts.info) = 2
+exec -expect-return 0 -- test $(grep -c "^bad [0-9]* " btor_info_asserts_s.info) = 2
+exec -expect-return 0 -- test $(grep -c " bad " btor_info_asserts_s.btor) = 1
+exec -expect-return 0 -- grep "^bad " btor_info_asserts_s.info | cut -d" " -f3 | tr "\n" " " | grep -qx "$(sed -n "/\"asserts\"/,/\]$/p" btor_info_asserts_s.ywb | grep -o "\(first\|second\)" | tr "\n" " ")"
+exec -expect-return 0 -- rm -f btor_info_asserts.info btor_info_asserts.ywb btor_info_asserts.btor btor_info_asserts_s.info btor_info_asserts_s.ywb btor_info_asserts_s.btor

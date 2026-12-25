@@ -1406,17 +1406,21 @@ struct BtorWorker
 				btorf("%d not %d %d\n", nid_not_a, sid, nid_a);
 				btorf("%d and %d %d %d\n", nid_en_and_not_a, sid, nid_en, nid_not_a);
 
-				if (single_bad && !cover_mode) {
-					bad_properties.push_back(nid_en_and_not_a);
-				} else {
-					if (cover_mode) {
-						infof("bad %d%s\n", nid_en_and_not_a, getinfo(cell, true));
+				// The info file and the witness map have all asserts in the same order, so
+				// that the failed ones can be identified after simulating a witness, even
+				// with a single bad property for all of them.
+				string info = getinfo(cell, true);
+				infof("bad %d%s\n", nid_en_and_not_a, info);
+
+				if (!cover_mode) {
+					if (single_bad) {
+						bad_properties.push_back(nid_en_and_not_a);
 					} else {
 						int nid = next_nid++;
-						btorf("%d bad %d%s\n", nid, nid_en_and_not_a, getinfo(cell, true));
-
-						if (ywmap_json.active()) ywmap_asserts.emplace_back(cell);
+						btorf("%d bad %d%s\n", nid, nid_en_and_not_a, info);
 					}
+
+					if (ywmap_json.active()) ywmap_asserts.emplace_back(cell);
 				}
 
 				btorf_pop(cell->name.unescape());
@@ -1570,7 +1574,6 @@ struct BtorWorker
 				log_assert(cursor == 0);
 				log_assert(GetSize(todo) == 1);
 				btorf("%d bad %d\n", nid, todo[cursor]);
-				// What do we do with ywmap_asserts when using single_bad?
 			}
 		}
 
