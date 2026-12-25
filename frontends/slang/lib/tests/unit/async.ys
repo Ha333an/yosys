@@ -1,0 +1,826 @@
+read_slang <<EOF
+module async01_gate(input logic clk, input logic rst,
+					input logic [3:0] d, output logic [03:0] q);
+	always_ff @(posedge clk, posedge rst) begin
+		if (rst) begin
+			q <= 4'hb;
+		end else begin
+			q <= d + 1;
+		end
+	end
+endmodule
+EOF
+
+read_rtlil <<EOF
+module \async01_gold
+	wire width 4 $1
+	wire input 1 \clk
+	wire width 4 input 3 \d
+	wire width 4 output 4 \q
+	wire input 2 \rst
+
+	cell $add $2
+		parameter \A_SIGNED 0
+		parameter \A_WIDTH 4
+		parameter \B_SIGNED 0
+		parameter \B_WIDTH 1
+		parameter \Y_WIDTH 4
+		connect \A \d
+		connect \B 1'1
+		connect \Y $1
+	end
+
+	cell $adff $3
+		parameter \ARST_POLARITY 1'1
+		parameter \ARST_VALUE 4'1011
+		parameter \CLK_POLARITY 1'1
+		parameter \WIDTH 4
+		connect \ARST \rst
+		connect \CLK \clk
+		connect \D $1
+		connect \Q \q
+	end
+end
+EOF
+
+async2sync
+equiv_make async01_gold async01_gate async01_equiv
+equiv_induct async01_equiv
+equiv_status -assert
+
+design -reset
+read_slang <<EOF
+module async02_gate(input logic clk, input logic rst,
+					input logic [3:0] d, output logic [03:0] q);
+	always_ff @(posedge clk, posedge rst) begin
+		if (rst) begin
+		end else begin
+			q <= d + 1;
+		end
+	end
+endmodule
+EOF
+
+read_rtlil <<EOF
+module \async02_gold
+	wire width 4 $1
+	wire input 1 \clk
+	wire width 4 input 3 \d
+	wire width 4 output 4 \q
+	wire input 2 \rst
+
+	cell $add $2
+		parameter \A_SIGNED 0
+		parameter \A_WIDTH 4
+		parameter \B_SIGNED 0
+		parameter \B_WIDTH 1
+		parameter \Y_WIDTH 4
+		connect \A \d
+		connect \B 1'1
+		connect \Y $1
+	end
+
+	cell $dffe $3
+		parameter \EN_POLARITY 1'0
+		parameter \CLK_POLARITY 1'1
+		parameter \WIDTH 4
+		connect \CLK \clk
+		connect \D $1
+		connect \Q \q
+		connect \EN \rst
+	end
+end
+EOF
+
+async2sync
+equiv_make async02_gold async02_gate async02_equiv
+equiv_induct async02_equiv
+equiv_status -assert
+
+design -reset
+read_slang <<EOF
+module async03_gate(CLK, SET, CLR, D, Q);
+
+  parameter WIDTH = 8;
+  parameter SET_POLARITY = 1;
+  input CLK;
+  input [WIDTH-1:0] SET, CLR, D;
+  output reg [WIDTH-1:0] Q;
+
+  wire pos_clk = ~CLK;
+  wire [WIDTH-1:0] pos_set = SET_POLARITY ? SET : ~SET;
+  wire single_bit_pos_set = SET_POLARITY ? SET[0] : ~SET[0];
+
+  always @(posedge single_bit_pos_set, posedge pos_clk)
+    if (single_bit_pos_set)
+      Q[0] <= D[1];
+    else
+      Q[0] <= 0;
+
+  always @(posedge pos_set[1], posedge pos_clk)
+    if (pos_set[1])
+      Q[1] <= D[1];
+    else
+      Q[1] <= 0;
+
+  always @(posedge pos_set[1:1], posedge pos_clk)
+    if (pos_set[1:1])
+      Q[2] <= D[1];
+    else
+      Q[2] <= 0;
+
+  genvar i;
+  generate
+  for (i = 3; i < WIDTH; i = i+1) begin: slices
+    always @(posedge pos_set[i], posedge pos_clk)
+      if (pos_set[i])
+        Q[i] <= 1;
+      else
+        Q[i] <= D[i];
+    end
+  endgenerate
+endmodule
+EOF
+
+read_rtlil <<EOF
+module \async03_gold
+  wire input 1 \CLK
+  wire width 8 input 3 \D
+  wire width 8 input 2 \CLR
+  wire width 8 input 5 \SET
+  wire width 8 output 4 \Q
+  wire \pos_clk
+  wire width 8 \pos_set
+  wire \single_bit_pos_set
+
+  attribute \src "<inlined>:13.3"
+  cell $aldff $driver$Q[1:1]
+    parameter \CLK_POLARITY 0
+    parameter \ALOAD_POLARITY 1
+    parameter \WIDTH 1
+    connect \CLK \CLK
+    connect \ALOAD \single_bit_pos_set
+    connect \D 1'0
+    connect \AD \D [1]
+    connect \Q \Q [0]
+  end
+
+  attribute \src "<inlined>:19.3"
+  cell $aldff $driver$Q[1:1]_1
+    parameter \CLK_POLARITY 0
+    parameter \ALOAD_POLARITY 1
+    parameter \WIDTH 1
+    connect \CLK \CLK
+    connect \ALOAD \pos_set [1]
+    connect \D 1'0
+    connect \AD \D [1]
+    connect \Q \Q [1]
+  end
+
+  attribute \src "<inlined>:25.3"
+  cell $aldff $driver$Q[1:1]_2
+    parameter \CLK_POLARITY 0
+    parameter \ALOAD_POLARITY 1
+    parameter \WIDTH 1
+    connect \CLK \CLK
+    connect \ALOAD \pos_set [1]
+    connect \D 1'0
+    connect \AD \D [1]
+    connect \Q \Q [2]
+  end
+
+  attribute \src "<inlined>:34.5"
+  cell $aldff $driver$Q[0:0]
+    parameter \CLK_POLARITY 0
+    parameter \ALOAD_POLARITY 1
+    parameter \WIDTH 1
+    connect \CLK \CLK
+    connect \ALOAD \pos_set [0]
+    connect \D \D [0]
+    connect \AD 1'1
+    connect \Q \Q [0]
+  end
+
+  attribute \src "<inlined>:34.5"
+  cell $aldff $driver$Q[1:1]_3
+    parameter \CLK_POLARITY 0
+    parameter \ALOAD_POLARITY 1
+    parameter \WIDTH 1
+    connect \CLK \CLK
+    connect \ALOAD \pos_set [1]
+    connect \D \D [1]
+    connect \AD 1'1
+    connect \Q \Q [1]
+  end
+
+  attribute \src "<inlined>:34.5"
+  cell $aldff $driver$Q[2:2]
+    parameter \CLK_POLARITY 0
+    parameter \ALOAD_POLARITY 1
+    parameter \WIDTH 1
+    connect \CLK \CLK
+    connect \ALOAD \pos_set [2]
+    connect \D \D [2]
+    connect \AD 1'1
+    connect \Q \Q [2]
+  end
+
+  attribute \src "<inlined>:34.5"
+  cell $aldff $driver$Q[3:3]
+    parameter \CLK_POLARITY 0
+    parameter \ALOAD_POLARITY 1
+    parameter \WIDTH 1
+    connect \CLK \CLK
+    connect \ALOAD \pos_set [3]
+    connect \D \D [3]
+    connect \AD 1'1
+    connect \Q \Q [3]
+  end
+
+  attribute \src "<inlined>:34.5"
+  cell $aldff $driver$Q[4:4]
+    parameter \CLK_POLARITY 0
+    parameter \ALOAD_POLARITY 1
+    parameter \WIDTH 1
+    connect \CLK \CLK
+    connect \ALOAD \pos_set [4]
+    connect \D \D [4]
+    connect \AD 1'1
+    connect \Q \Q [4]
+  end
+
+  attribute \src "<inlined>:34.5"
+  cell $aldff $driver$Q[5:5]
+    parameter \CLK_POLARITY 0
+    parameter \ALOAD_POLARITY 1
+    parameter \WIDTH 1
+    connect \CLK \CLK
+    connect \ALOAD \pos_set [5]
+    connect \D \D [5]
+    connect \AD 1'1
+    connect \Q \Q [5]
+  end
+
+  attribute \src "<inlined>:34.5"
+  cell $aldff $driver$Q[6:6]
+    parameter \CLK_POLARITY 0
+    parameter \ALOAD_POLARITY 1
+    parameter \WIDTH 1
+    connect \CLK \CLK
+    connect \ALOAD \pos_set [6]
+    connect \D \D [6]
+    connect \AD 1'1
+    connect \Q \Q [6]
+  end
+
+
+  attribute \src "<inlined>:34.5"
+  cell $aldff $driver$Q[7:7]
+    parameter \CLK_POLARITY 0
+    parameter \ALOAD_POLARITY 1
+    parameter \WIDTH 1
+    connect \CLK \CLK
+    connect \ALOAD \pos_set [7]
+    connect \D \D [7]
+    connect \AD 1'1
+    connect \Q \Q [7]
+  end
+
+  connect \pos_set \SET
+  connect \single_bit_pos_set \SET [0]
+end
+EOF
+
+async2sync
+equiv_make async03_gold async03_gate async03_equiv
+equiv_induct async03_equiv
+equiv_status -assert
+
+design -reset
+test_slangdiag -expect "polarity of condition doesn't match edge sensitivity"
+read_slang <<EOF
+module async04_gate(CLK, SET, CLR, D, Q);
+  parameter WIDTH = 8;
+  parameter SET_POLARITY = 1;
+  input CLK;
+  input [WIDTH-1:0] SET, CLR, D;
+  output reg [WIDTH-1:0] Q;
+
+  wire pos_clk = ~CLK;
+  wire [WIDTH-1:0] pos_set = SET_POLARITY ? SET : ~SET;
+  wire single_bit_pos_set = SET_POLARITY ? SET[0] : ~SET[0];
+
+  always @(posedge pos_set[1:1], posedge pos_clk)
+  begin
+    if (!pos_set[1:1])
+      Q[1] <= D[1];
+    else
+      Q[1] <= 0;
+  end
+endmodule
+EOF
+
+design -reset
+test_slangdiag -expect "condition cannot be matched to any signal from the event list"
+read_slang <<EOF
+module async05_gate(CLK, SET, CLR, D, Q);
+  parameter WIDTH = 8;
+  parameter SET_POLARITY = 1;
+  input CLK;
+  input [WIDTH-1:0] SET, CLR, D;
+  output reg [WIDTH-1:0] Q;
+
+  wire pos_clk = ~CLK;
+  wire [WIDTH-1:0] pos_set = SET_POLARITY ? SET : ~SET;
+  wire single_bit_pos_set = SET_POLARITY ? SET[0] : ~SET[0];
+
+  always @(posedge pos_set[2], posedge pos_clk)
+  begin
+    if (pos_set[1])
+      Q[1] <= D[1];
+    else
+      Q[1] <= 0;
+  end  
+endmodule
+EOF
+
+# should not infer because rst is signed
+design -reset
+test_slangdiag -expect "condition cannot be matched to any signal from the event list"
+read_slang <<EOF
+module async06_gate(input logic clk, input logic signed rst,
+          input logic [3:0] d, output logic [3:0] q);
+  always_ff @(posedge clk, posedge rst)
+    if (rst == 1)
+      q <= 4'h0;
+    else
+      q <= d;
+endmodule
+EOF
+
+design -reset
+read_slang <<EOF
+module async07_gate(input logic clk, input bit rst,
+          input logic [3:0] d, output logic [3:0] q);
+  always_ff @(posedge clk, posedge rst)
+    if (rst == 1'b1)
+      q <= 4'h0;
+    else
+      q <= d;
+endmodule
+EOF
+
+read_rtlil <<EOF
+module \async07_gold
+  wire input 1 \clk
+  wire input 2 \rst
+  wire width 4 input 3 \d
+  wire width 4 output 4 \q
+
+  cell $adff $1
+    parameter \ARST_POLARITY 1'1
+    parameter \ARST_VALUE 4'0000
+    parameter \CLK_POLARITY 1'1
+    parameter \WIDTH 4
+    connect \ARST \rst
+    connect \CLK \clk
+    connect \D \d
+    connect \Q \q
+  end
+end
+EOF
+
+async2sync
+equiv_make async07_gold async07_gate async07_equiv
+equiv_induct async07_equiv
+equiv_status -assert
+
+design -reset
+read_slang <<EOF
+module async_rstonly_gate(input logic clk, input logic rst, input logic we,
+					input logic [7:0] d, output logic [7:0] q, output logic [7:0] r);
+	logic [7:0] k;
+	always_ff @(posedge clk, posedge rst) begin
+		if (rst) begin
+			k <= 8'h55;
+			r <= 8'h00;
+		end else if (we) begin
+			r <= d;
+		end
+	end
+	assign q = k;
+endmodule
+EOF
+
+read_verilog <<EOF
+module async_rstonly_gold(input clk, input rst, input we,
+					input [7:0] d, output [7:0] q, output reg [7:0] r);
+	reg [7:0] k;
+	always @(posedge clk, posedge rst) begin
+		if (rst) begin
+			k <= 8'h55;
+			r <= 8'h00;
+		end else if (we) begin
+			r <= d;
+		end
+	end
+	assign q = k;
+endmodule
+EOF
+
+proc
+async2sync
+equiv_make async_rstonly_gold async_rstonly_gate async_rstonly_equiv
+equiv_induct async_rstonly_equiv
+equiv_status -assert
+
+# --- SR inference: set branch first (requires gating clear with !set) ---
+design -reset
+read_slang <<EOV
+module dffsr_set_first_gate(input logic clk, input logic s, input logic r,
+		input logic d, output logic q);
+	always_ff @(posedge clk or posedge s or posedge r) begin
+		if (s) q <= 1'b1;
+		else if (r) q <= 1'b0;
+		else q <= d;
+	end
+endmodule
+EOV
+select -assert-count 1 t:$dffsre
+select -clear
+
+read_rtlil <<EOV
+module \dffsr_set_first_gold
+	wire input 1 \clk
+	wire input 2 \s
+	wire input 3 \r
+	wire input 4 \d
+	wire output 5 \q
+	wire $1
+
+	cell $mux $2
+		parameter \WIDTH 1
+		connect \A \r
+		connect \B 1'0
+		connect \S \s
+		connect \Y $1
+	end
+
+	cell $dffsre $3
+		parameter \CLK_POLARITY 1
+		parameter \EN_POLARITY 1
+		parameter \SET_POLARITY 1
+		parameter \CLR_POLARITY 1
+		parameter \WIDTH 1
+		connect \CLK \clk
+		connect \EN 1'1
+		connect \SET \s
+		connect \CLR $1
+		connect \D \d
+		connect \Q \q
+	end
+end
+EOV
+clk2fflogic
+miter -equiv -make_assert -flatten dffsr_set_first_gold dffsr_set_first_gate dffsr_set_first_miter
+hierarchy -top dffsr_set_first_miter
+sat -verify -prove-asserts -enable_undef -set-init-undef -show-public -seq 3 dffsr_set_first_miter
+
+# --- SR inference: reset branch first ($dffsre's clear priority matches) ---
+design -reset
+read_slang <<EOV
+module dffsr_reset_first_gate(input logic clk, input logic s, input logic r,
+		input logic d, output logic q);
+	always_ff @(posedge clk or posedge s or posedge r) begin
+		if (r) q <= 1'b0;
+		else if (s) q <= 1'b1;
+		else q <= d;
+	end
+endmodule
+EOV
+select -assert-count 1 t:$dffsre
+select -clear
+
+read_rtlil <<EOV
+module \dffsr_reset_first_gold
+	wire input 1 \clk
+	wire input 2 \s
+	wire input 3 \r
+	wire input 4 \d
+	wire output 5 \q
+	wire $1
+
+	cell $mux $2
+		parameter \WIDTH 1
+		connect \A \s
+		connect \B 1'0
+		connect \S \r
+		connect \Y $1
+	end
+
+	cell $dffsre $3
+		parameter \CLK_POLARITY 1
+		parameter \EN_POLARITY 1
+		parameter \SET_POLARITY 1
+		parameter \CLR_POLARITY 1
+		parameter \WIDTH 1
+		connect \CLK \clk
+		connect \EN 1'1
+		connect \SET $1
+		connect \CLR \r
+		connect \D \d
+		connect \Q \q
+	end
+end
+EOV
+clk2fflogic
+miter -equiv -make_assert -flatten dffsr_reset_first_gold dffsr_reset_first_gate dffsr_reset_first_miter
+hierarchy -top dffsr_reset_first_miter
+sat -verify -prove-asserts -enable_undef -set-init-undef -show-public -seq 3 dffsr_reset_first_miter
+
+# --- SR inference: active-low async inputs, set branch first ---
+design -reset
+read_slang <<EOV
+module dffsr_active_low_gate(input logic clk, input logic set_n, input logic rst_n,
+		input logic d, output logic q);
+	always_ff @(posedge clk or negedge set_n or negedge rst_n) begin
+		if (!set_n) q <= 1'b1;
+		else if (!rst_n) q <= 1'b0;
+		else q <= d;
+	end
+endmodule
+EOV
+select -assert-count 1 t:$dffsre
+select -clear
+
+read_rtlil <<EOV
+module \dffsr_active_low_gold
+	wire input 1 \clk
+	wire input 2 \set_n
+	wire input 3 \rst_n
+	wire input 4 \d
+	wire output 5 \q
+	wire $1
+	wire $4
+	wire $5
+
+	cell $not $2
+		parameter \A_SIGNED 0
+		parameter \A_WIDTH 1
+		parameter \Y_WIDTH 1
+		connect \A \set_n
+		connect \Y $1
+	end
+
+	cell $not $3
+		parameter \A_SIGNED 0
+		parameter \A_WIDTH 1
+		parameter \Y_WIDTH 1
+		connect \A \rst_n
+		connect \Y $4
+	end
+
+	cell $mux $6
+		parameter \WIDTH 1
+		connect \A $4
+		connect \B 1'0
+		connect \S $1
+		connect \Y $5
+	end
+
+	cell $dffsre $7
+		parameter \CLK_POLARITY 1
+		parameter \EN_POLARITY 1
+		parameter \SET_POLARITY 1
+		parameter \CLR_POLARITY 1
+		parameter \WIDTH 1
+		connect \CLK \clk
+		connect \EN 1'1
+		connect \SET $1
+		connect \CLR $5
+		connect \D \d
+		connect \Q \q
+	end
+end
+EOV
+clk2fflogic
+miter -equiv -make_assert -flatten dffsr_active_low_gold dffsr_active_low_gate dffsr_active_low_miter
+hierarchy -top dffsr_active_low_miter
+sat -verify -prove-asserts -enable_undef -set-init-undef -show-public -seq 3 dffsr_active_low_miter
+
+# --- SR inference: per-bit mixed priority within one vector ---
+design -reset
+read_slang <<EOV
+module dffsr_mixed_gate(input logic clk, input logic s, input logic r,
+		input logic [1:0] d, output logic [1:0] q);
+	always_ff @(posedge clk or posedge s or posedge r) begin
+		if (s) begin
+			q[0] <= 1'b1;
+			q[1] <= 1'b0;
+		end else if (r) begin
+			q[0] <= 1'b0;
+			q[1] <= 1'b1;
+		end else begin
+			q <= d;
+		end
+	end
+endmodule
+EOV
+select -assert-count 2 t:$dffsre
+select -clear
+
+read_rtlil <<EOV
+module \dffsr_mixed_gold
+	wire input 1 \clk
+	wire input 2 \s
+	wire input 3 \r
+	wire width 2 input 4 \d
+	wire width 2 output 5 \q
+	wire $1
+
+	cell $mux $2
+		parameter \WIDTH 1
+		connect \A \r
+		connect \B 1'0
+		connect \S \s
+		connect \Y $1
+	end
+
+	cell $dffsre $3
+		parameter \CLK_POLARITY 1
+		parameter \EN_POLARITY 1
+		parameter \SET_POLARITY 1
+		parameter \CLR_POLARITY 1
+		parameter \WIDTH 1
+		connect \CLK \clk
+		connect \EN 1'1
+		connect \SET \s
+		connect \CLR $1
+		connect \D \d [0]
+		connect \Q \q [0]
+	end
+
+	cell $dffsre $4
+		parameter \CLK_POLARITY 1
+		parameter \EN_POLARITY 1
+		parameter \SET_POLARITY 1
+		parameter \CLR_POLARITY 1
+		parameter \WIDTH 1
+		connect \CLK \clk
+		connect \EN 1'1
+		connect \SET $1
+		connect \CLR \s
+		connect \D \d [1]
+		connect \Q \q [1]
+	end
+end
+EOV
+clk2fflogic
+miter -equiv -make_assert -flatten dffsr_mixed_gold dffsr_mixed_gate dffsr_mixed_miter
+hierarchy -top dffsr_mixed_miter
+sat -verify -prove-asserts -enable_undef -set-init-undef -show-public -seq 3 dffsr_mixed_miter
+
+# --- SR inference combined with clock enable (iff) ---
+design -reset
+read_slang <<EOV
+module dffsr_iff_gate(input logic clk, input logic en, input logic s, input logic r,
+		input logic d, output logic q);
+	always_ff @(posedge clk iff en or posedge s or posedge r) begin
+		if (s) q <= 1'b1;
+		else if (r) q <= 1'b0;
+		else q <= d;
+	end
+endmodule
+EOV
+select -assert-count 1 t:$dffsre
+select -clear
+
+read_rtlil <<EOV
+module \dffsr_iff_gold
+	wire input 1 \clk
+	wire input 2 \en
+	wire input 3 \s
+	wire input 4 \r
+	wire input 5 \d
+	wire output 6 \q
+	wire $1
+
+	cell $mux $2
+		parameter \WIDTH 1
+		connect \A \r
+		connect \B 1'0
+		connect \S \s
+		connect \Y $1
+	end
+
+	cell $dffsre $3
+		parameter \CLK_POLARITY 1
+		parameter \EN_POLARITY 1
+		parameter \SET_POLARITY 1
+		parameter \CLR_POLARITY 1
+		parameter \WIDTH 1
+		connect \CLK \clk
+		connect \EN \en
+		connect \SET \s
+		connect \CLR $1
+		connect \D \d
+		connect \Q \q
+	end
+end
+EOV
+clk2fflogic
+miter -equiv -make_assert -flatten dffsr_iff_gold dffsr_iff_gate dffsr_iff_miter
+hierarchy -top dffsr_iff_miter
+sat -verify -prove-asserts -enable_undef -set-init-undef -show-public -seq 3 dffsr_iff_miter
+
+# --- SR inference: more than two asynchronous branches is rejected ---
+design -reset
+test_slangdiag -expect "process has 3 asynchronous load branches, at most 2 are supported"
+read_slang <<EOV
+module dffsr_too_many(input logic clk, input logic a, input logic b, input logic c,
+		input logic d, output logic q);
+	always_ff @(posedge clk or posedge a or posedge b or posedge c) begin
+		if (a) q <= 1'b1;
+		else if (b) q <= 1'b0;
+		else if (c) q <= 1'b1;
+		else q <= d;
+	end
+endmodule
+EOV
+
+# --- SR inference: branches which cannot be resolved to set/reset are rejected ---
+design -reset
+test_slangdiag -expect "failed to infer asynchronous set/reset pattern on driver of 'dffsr_bad.q'"
+read_slang <<EOV
+module dffsr_bad(input logic clk, input logic s, input logic r,
+		input logic d, output logic q);
+	always_ff @(posedge clk or posedge s or posedge r) begin
+		if (s) q <= 1'b1;
+		else if (r) q <= 1'b1;
+		else q <= d;
+	end
+endmodule
+EOV
+
+# --- SR inference: asynchronous set/reset on a dual-edge clock is rejected ---
+design -reset
+test_slangdiag -expect "asynchronous set/reset unsupported on dual edge clock registers"
+read_slang --allow-dual-edge-ff <<EOV
+module dffsr_dual_edge(input logic clk, input logic s, input logic r,
+		input logic d, output logic q);
+	always_ff @(edge clk or posedge s or posedge r) begin
+		if (s) q <= 1'b1;
+		else if (r) q <= 1'b0;
+		else q <= d;
+	end
+endmodule
+EOV
+
+# --- SR inference: synchronous branch may leave the value unchanged ---
+design -reset
+read_slang <<EOV
+module dffsr_hold_gate(input logic clk, input logic s, input logic r, output logic q);
+	always_ff @(posedge clk or posedge s or posedge r) begin
+		if (s) q <= 1'b1;
+		else if (r) q <= 1'b0;
+		else begin end
+	end
+endmodule
+EOV
+select -assert-count 1 t:$dffsre
+select -clear
+read_rtlil <<EOV
+module \dffsr_hold_gold
+	wire input 1 \clk
+	wire input 2 \s
+	wire input 3 \r
+	wire output 4 \q
+	wire $1
+
+	cell $mux $2
+		parameter \WIDTH 1
+		connect \A \r
+		connect \B 1'0
+		connect \S \s
+		connect \Y $1
+	end
+
+	cell $dffsre $3
+		parameter \CLK_POLARITY 1
+		parameter \EN_POLARITY 1
+		parameter \SET_POLARITY 1
+		parameter \CLR_POLARITY 1
+		parameter \WIDTH 1
+		connect \CLK \clk
+		connect \EN 1'1
+		connect \SET \s
+		connect \CLR $1
+		connect \D \q
+		connect \Q \q
+	end
+end
+EOV
+clk2fflogic
+miter -equiv -make_assert -flatten dffsr_hold_gold dffsr_hold_gate dffsr_hold_miter
+hierarchy -top dffsr_hold_miter
+sat -verify -prove-asserts -enable_undef -set-init-undef -show-public -seq 3 dffsr_hold_miter
