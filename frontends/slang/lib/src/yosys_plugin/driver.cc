@@ -7,13 +7,20 @@
 
 #include <string.h>
 
+#include <algorithm>
 #include <cassert>
 #include <cstddef>
 #include <exception>
 #include <istream>
+#include <iterator>
+#include <map>
+#include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
+#include <tuple>
+#include <vector>
 
 #include "slang/ast/ASTSerializer.h"
 #include "slang/ast/ASTVisitor.h"
@@ -31,7 +38,11 @@
 #include "slang/driver/Driver.h"
 #include "slang/numeric/SVInt.h"
 #include "slang/syntax/AllSyntax.h"
+#include "slang/parsing/Lexer.h"
+#include "slang/parsing/Preprocessor.h"
 #include "slang/syntax/SyntaxKind.h"
+#include "slang/syntax/SyntaxTree.h"
+#include "slang/syntax/SyntaxVisitor.h"
 #include "slang/text/Json.h"
 #include "slang/text/SourceLocation.h"
 #include "slang/text/SourceSnippet.h"
@@ -518,6 +529,193 @@ static void convert_global_clock(BackendGraphBuilder &backend)
 	}
 }
 
+// Collects the assertions, assumptions and covers in the source, and the
+// instances of other modules
+struct AssertionFinder : public slang::syntax::SyntaxVisitor<AssertionFinder>
+{
+	// Path, line and column, as each parse has buffers of its own
+	using Location = std::tuple<std::string, size_t, size_t>;
+
+	const slang::SourceManager &source_mgr;
+	std::set<Location> assertions;
+	std::map<Location, std::string> instances;
+	std::set<std::string> checking_modules; // with assertions, directly or in an instance
+	std::multimap<std::string, std::string> parents;
+	std::vector<std::string> scopes;
+
+	AssertionFinder(const slang::SourceManager &source_mgr) : source_mgr(source_mgr) {}
+
+	Location get_location(slang::SourceLocation loc)
+	{
+		loc = source_mgr.getFullyExpandedLoc(loc);
+		return {std::string(source_mgr.getFileName(loc)), source_mgr.getLineNumber(loc),
+				source_mgr.getColumnNumber(loc)};
+	}
+
+	void add_assertion(slang::SourceLocation loc)
+	{
+		assertions.insert(get_location(loc));
+		if (!scopes.empty())
+			add_checking_module(scopes.back());
+	}
+
+	void add_checking_module(const std::string &name)
+	{
+		if (!checking_modules.insert(name).second)
+			return;
+		auto [begin, end] = parents.equal_range(name);
+		for (auto it = begin; it != end; ++it)
+			add_checking_module(it->second);
+	}
+
+	void add_instance(slang::SourceLocation loc, std::string type)
+	{
+		instances.emplace(get_location(loc), type);
+		if (scopes.empty())
+			return;
+		parents.emplace(type, scopes.back());
+		if (checking_modules.count(type))
+			add_checking_module(scopes.back());
+	}
+
+	template <typename T> void visit_scope(const T &syntax, std::string_view name)
+	{
+		scopes.emplace_back(name);
+		visitDefault(syntax);
+		scopes.pop_back();
+	}
+
+	void handle(const slang::syntax::ModuleDeclarationSyntax &syntax)
+	{
+		visit_scope(syntax, syntax.header->name.valueText());
+	}
+
+	void handle(const slang::syntax::CheckerDeclarationSyntax &syntax)
+	{
+		visit_scope(syntax, syntax.name.valueText());
+	}
+
+	void handle(const slang::syntax::HierarchyInstantiationSyntax &syntax)
+	{
+		add_instance(syntax.type.location(), std::string(syntax.type.valueText()));
+		visitDefault(syntax);
+	}
+
+	void handle(const slang::syntax::CheckerInstantiationSyntax &syntax)
+	{
+		auto name = syntax.type->getLastToken();
+		add_instance(name.location(), std::string(name.valueText()));
+		visitDefault(syntax);
+	}
+
+	void handle(const slang::syntax::ConcurrentAssertionStatementSyntax &syntax)
+	{
+		add_assertion(syntax.keyword.location());
+		visitDefault(syntax);
+	}
+
+	void handle(const slang::syntax::ImmediateAssertionStatementSyntax &syntax)
+	{
+		add_assertion(syntax.keyword.location());
+		visitDefault(syntax);
+	}
+};
+
+// Many libraries leave out their assertions if SYNTHESIS is defined, or in a
+// region with translate_off. The result is a proof which doesn't check them, so
+// don't do this silently. The assertions can depend on SYNTHESIS in an indirect
+// way (over other macros), so parse the sources again to find them.
+static void warn_removed_assertions(SynthesisSettings &settings, slang::driver::Driver &driver)
+{
+	if (settings.ignore_assertions.value_or(false))
+		return;
+
+	auto &source_mgr = driver.sourceManager;
+	bool uses_synthesis = false, uses_translate_off = false;
+	for (auto buffer : source_mgr.getAllBuffers()) {
+		auto text = source_mgr.getSourceText(buffer);
+		uses_synthesis |= text.find("SYNTHESIS") != std::string_view::npos;
+		uses_translate_off |= text.find("translate_off") != std::string_view::npos ||
+							  text.find("synthesis_off") != std::string_view::npos;
+	}
+
+	std::optional<AssertionFinder> active;
+	auto check = [&](auto change_options, const char *reason, const char *hint) {
+		if (!active) {
+			active.emplace(source_mgr);
+			for (auto &tree : driver.syntaxTrees)
+				tree->root().visit(*active);
+		}
+
+		// Not with the source loader, as it doesn't read the files of the
+		// library folders a second time
+		AssertionFinder all(source_mgr);
+		std::vector<std::shared_ptr<slang::syntax::SyntaxTree>> trees;
+		slang::syntax::SyntaxTree::MacroList macros;
+		for (auto &tree : driver.syntaxTrees) {
+			std::vector<slang::SourceBuffer> buffers;
+			for (auto id : tree->getSourceBufferIds())
+				buffers.push_back({source_mgr.getSourceText(id), tree->getSourceLibrary(), id});
+			if (buffers.empty())
+				continue;
+			slang::Bag options = tree->options();
+			change_options(options);
+			trees.push_back(
+					slang::syntax::SyntaxTree::fromBuffers(buffers, source_mgr, options, macros));
+			if (driver.options.singleUnit.value_or(false) && macros.empty())
+				macros = trees.back()->getDefinedMacros();
+			trees.back()->root().visit(all);
+		}
+
+		std::set<AssertionFinder::Location> removed, removed_instances;
+		std::set_difference(all.assertions.begin(), all.assertions.end(), active->assertions.begin(),
+				active->assertions.end(), std::inserter(removed, removed.end()));
+		for (auto &[location, type] : all.instances)
+			if (!active->instances.count(location) && all.checking_modules.count(type))
+				removed_instances.insert(location);
+		if (removed.empty() && removed_instances.empty())
+			return;
+
+		auto describe = [](const std::set<AssertionFinder::Location> &locations, const char *what) {
+			auto &first = *locations.begin();
+			return stringf("%d %s%s (%s%s:%d)", (int)locations.size(), what,
+					locations.size() == 1 ? "" : "s", locations.size() == 1 ? "" : "the first at ",
+					std::get<0>(first).c_str(), (int)std::get<1>(first));
+		};
+		std::string text;
+		if (!removed.empty())
+			text = describe(removed, "assertion");
+		if (!removed_instances.empty())
+			text += (text.empty() ? "" : " and ") +
+					describe(removed_instances, "instance") + " with assertions";
+		log_warning("%s %s from the source files, so nothing checks them. "
+					"%s, or --ignore-assertions if this is intended.\n",
+				reason, text.c_str(), hint);
+	};
+
+	if (uses_synthesis && !settings.formal.value_or(false) &&
+			!settings.no_synthesis_define.value_or(false))
+		check([](slang::Bag &options) {
+			// The definition added by fixup_options; one of the user is kept
+			auto &defines = options.insertOrGet<slang::parsing::PreprocessorOptions>().predefines;
+			auto it = std::find(defines.rbegin(), defines.rend(), "SYNTHESIS=1");
+			if (it != defines.rend())
+				defines.erase(std::next(it).base());
+		}, "The default definition of SYNTHESIS removes", "Use --formal or --no-synthesis-define to keep them");
+
+	if (uses_translate_off && !settings.no_default_translate_off.value_or(false))
+		check([](slang::Bag &options) {
+			auto &comments = options.insertOrGet<slang::parsing::LexerOptions>().commentHandlers;
+			for (auto &[name, handlers] : comments)
+				for (auto it = handlers.begin(); it != handlers.end();)
+					if (it->second.kind == slang::parsing::CommentHandler::TranslateOff)
+						it = handlers.erase(it);
+					else
+						++it;
+		}, "Comments like 'synthesis translate_off' remove",
+				"Use --no-default-translate-off-format to keep them");
+}
+
 struct SlangFrontend : Frontend
 {
 	SlangFrontend() : Frontend("slang", "read SystemVerilog (slang)") {}
@@ -744,6 +942,7 @@ struct SlangFrontend : Frontend
 		try {
 			if (!driver.parseAllSources())
 				log_cmd_error("Parsing failed; see full log for details\n");
+			warn_removed_assertions(settings, driver);
 
 			auto compilation = driver.createCompilation();
 			compilation->addSystemSubroutine(std::make_shared<InitstateFunc>());

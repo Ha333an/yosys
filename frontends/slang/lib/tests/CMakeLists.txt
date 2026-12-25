@@ -87,6 +87,7 @@ set(ALL_TESTS
     various/wait_test.ys
     various/expect_test.ys
     various/program_test.ys
+    various/removed_assertions.ys
     various/synthesis_define.ys
 )
 

@@ -1,0 +1,124 @@
+# Assertions which are removed by the default definition of SYNTHESIS,
+# directly or over another macro, must not disappear silently
+
+logger -expect warning "definition of SYNTHESIS removes 2 assertions \(the first at <inlined>:8\) from .*Use --formal" 1
+read_slang <<EOF
+`ifndef SYNTHESIS
+`define CHECKS
+`endif
+module top(input clk, input a, input b);
+	always @(posedge clk) begin
+		assert (a || b);
+`ifdef CHECKS
+		assert (a);
+`endif
+	end
+`ifndef SYNTHESIS
+	c: cover property (@(posedge clk) a);
+`endif
+endmodule
+EOF
+logger -check-expected
+select -assert-count 1 t:$check
+
+design -reset
+logger -expect warning "translate_off' remove 1 assertion \(<inlined>:3\) from .*Use --no-default-translate-off-format" 1
+read_slang --formal <<EOF
+module top(input clk, input a);
+	// synthesis translate_off
+	assert property (@(posedge clk) a);
+	// synthesis translate_on
+endmodule
+EOF
+logger -check-expected
+
+# Modules with assertions which aren't instantiated any more
+design -reset
+logger -expect warning "SYNTHESIS removes 2 instances \(the first at <inlined>:10\) with assertions from" 1
+read_slang --top top <<EOF
+module checks(input clk, input a);
+	assert property (@(posedge clk) a);
+endmodule
+module wrapper(input clk, input a);
+	checks c(clk, a);
+endmodule
+module top(input clk, input a);
+`ifndef SYNTHESIS
+	initial $display("simulation");
+	wrapper w(clk, a);
+`endif
+endmodule
+`ifndef SYNTHESIS
+bind top checks b(clk, a);
+`endif
+EOF
+logger -check-expected
+
+# A module of a library folder
+design -reset
+logger -expect warning "SYNTHESIS removes 1 assertion \(.*removed_assertions_sub.sv:3\) from" 1
+read_slang --top top -y . --libext .sv <<EOF
+module top(input clk, input a);
+	removed_assertions_sub s(clk, a);
+endmodule
+EOF
+logger -check-expected
+
+# No warning if they are kept, if this is explicitly requested, or if something
+# else is removed
+logger -werror "remove"
+
+design -reset
+read_slang --formal <<EOF
+module top(input clk, input a);
+`ifndef SYNTHESIS
+	assert property (@(posedge clk) a);
+`endif
+endmodule
+EOF
+select -assert-count 1 t:$check
+
+design -reset
+read_slang --no-synthesis-define --no-default-translate-off-format <<EOF
+module top(input clk, input a);
+`ifndef SYNTHESIS
+	// synthesis translate_off
+	assert property (@(posedge clk) a);
+	// synthesis translate_on
+`endif
+endmodule
+EOF
+select -assert-count 1 t:$check
+
+design -reset
+read_slang -D SYNTHESIS <<EOF
+module top(input clk, input a);
+`ifndef SYNTHESIS
+	assert property (@(posedge clk) a);
+`endif
+endmodule
+EOF
+
+design -reset
+read_slang --ignore-assertions <<EOF
+module top(input clk, input a);
+`ifndef SYNTHESIS
+	assert property (@(posedge clk) a);
+`endif
+endmodule
+EOF
+
+design -reset
+read_slang <<EOF
+module top(input clk, input a, output b);
+	assign b = a;
+`ifndef SYNTHESIS
+	initial $display("simulation");
+`endif
+	// synthesis translate_off
+	initial $display("simulation");
+	// synthesis translate_on
+	assert property (@(posedge clk) a);
+endmodule
+EOF
+select -assert-count 1 t:$check
