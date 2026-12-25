@@ -424,10 +424,11 @@ def wit2yw(input, mapfile, output):
                 path = btor_sig["path"]
                 width = btor_sig["width"]
                 size = btor_sig["size"]
+                start_offset = btor_sig.get("start_offset", 0)
                 if addr == '[*]':
                     btor_sigs = [
                         [{
-                            "path": (*path, f"\\[{addr}]"),
+                            "path": (*path, f"\\[{addr + start_offset}]"),
                             "width": width,
                             "offset": 0,
                         }]
@@ -443,7 +444,7 @@ def wit2yw(input, mapfile, output):
 
                     array_inits.add((path, addr))
                     btor_sig = [{
-                        "path": (*path, f"\\[{addr}]"),
+                        "path": (*path, f"\\[{addr + start_offset}]"),
                         "width": width,
                         "offset": 0,
                     }]

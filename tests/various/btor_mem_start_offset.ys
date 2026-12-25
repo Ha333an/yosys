@@ -1,0 +1,17 @@
+# The addresses of a memory have to be relative to its first word, like the
+# initial values.  Only the address of the memory "m" needs a subtraction.
+read_verilog -formal <<EOT
+module top(input clk, we, input [2:0] wa, wd, ra, output [2:0] o, p);
+  reg [2:0] m [1:4];
+  reg [2:0] n [0:7];
+  initial begin m[1] = 5; m[2] = 6; m[3] = 7; m[4] = 3; end
+  always @(posedge clk) if (we) begin m[wa] <= wd; n[wa] <= wd; end
+  assign o = m[ra];
+  assign p = n[ra];
+endmodule
+EOT
+prep -top top
+async2sync
+write_btor btor_mem_start_offset.btor
+exec -expect-return 0 -expect-stdout ^2$ -- grep -c " sub " btor_mem_start_offset.btor
+exec -expect-return 0 -- rm btor_mem_start_offset.btor

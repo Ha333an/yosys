@@ -200,6 +200,7 @@ struct BtorWorker
 			Mem *mem = mem_cells[btor_sig.cell];
 			ywmap_json.entry("width", mem->width);
 			ywmap_json.entry("size", mem->size);
+			ywmap_json.entry("start_offset", mem->start_offset);
 			ywmap_json.end_object();
 		}
 	}
@@ -265,6 +266,23 @@ struct BtorWorker
 			export_read_port(it->second.first, it->second.second);
 	}
 
+	// The arrays start at index 0
+	int get_mem_addr_nid(Mem *mem, SigSpec addr)
+	{
+		int abits = std::max(1, ceil_log2(mem->size));
+		addr.extend_u0(abits);
+		int nid = get_sig_nid(addr);
+
+		Const start(mem->start_offset, abits);
+		if (start.is_fully_zero())
+			return nid;
+
+		int start_nid = get_sig_nid(start);
+		int nid2 = next_nid++;
+		btorf("%d sub %d %d %d\n", nid2, get_bv_sid(abits), nid, start_nid);
+		return nid2;
+	}
+
 	void export_read_port(Mem *mem, int i)
 	{
 		auto key = std::make_pair(mem, i);
@@ -280,11 +298,8 @@ struct BtorWorker
 		exported_read_ports.insert(key);
 		recursive_read_ports.insert(key);
 
-		SigSpec ra = port.addr;
-		ra.extend_u0(std::max(1, ceil_log2(mem->size)));
-
 		int data_sid = get_bv_sid(mem->width);
-		int ra_nid = get_sig_nid(ra);
+		int ra_nid = get_mem_addr_nid(mem, port.addr);
 		int rd_nid = next_nid++;
 
 		btorf("%d read %d %d %d\n", rd_nid, data_sid, mem_read_nid.at(mem), ra_nid);
@@ -945,10 +960,7 @@ struct BtorWorker
 			{
 				for (auto &port : mem->wr_ports)
 				{
-					SigSpec wa = port.addr;
-					wa.extend_u0(abits);
-
-					int wa_nid = get_sig_nid(wa);
+					int wa_nid = get_mem_addr_nid(mem, port.addr);
 					int wd_nid = get_sig_nid(port.data);
 					int we_nid = get_sig_nid(port.en);
 
@@ -1474,10 +1486,7 @@ struct BtorWorker
 
 				for (auto &port : mem->wr_ports)
 				{
-					SigSpec wa = port.addr;
-					wa.extend_u0(abits);
-
-					int wa_nid = get_sig_nid(wa);
+					int wa_nid = get_mem_addr_nid(mem, port.addr);
 					int wd_nid = get_sig_nid(port.data);
 					int we_nid = get_sig_nid(port.en);
 
