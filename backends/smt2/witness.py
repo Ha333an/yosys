@@ -264,7 +264,8 @@ def aiw2yw(input, mapfile, output, skip_x, present_only):
                 bit = None
             if bit is None:
                 missing.add(i)
-            elif present_only:
+                continue
+            if present_only:
                 seen.add(i)
 
             values[bit] = v
