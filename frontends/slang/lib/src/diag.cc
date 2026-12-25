@@ -135,6 +135,7 @@ DiagCode SVALiveness(DiagSubsystem::Netlist, 1204);
 DiagCode SVANegatedWeakSequence(DiagSubsystem::Netlist, 1205);
 DiagCode SVALocalVariableUnassigned(DiagSubsystem::Netlist, 1208);
 DiagCode IsUnknownAlwaysFalse(DiagSubsystem::Netlist, 1207);
+DiagCode ClockVarUnsupported(DiagSubsystem::Netlist, 1209);
 DiagCode SVANeverCovered(DiagSubsystem::Netlist, 1206);
 DiagCode ErrorNonconstantArgument(DiagSubsystem::Netlist, 1078);
 DiagCode ReadmemFileNotFound(DiagSubsystem::Netlist, 1079);
@@ -393,6 +394,8 @@ void setup_messages(slang::DiagnosticEngine &engine)
 	engine.setMessage(SVANeverCovered, "no finite trace can show that this property holds, so the cover statement is never reached");
 	engine.setSeverity(SVANeverCovered, DiagnosticSeverity::Warning);
 
+	engine.setMessage(ClockVarUnsupported, "signal '{}' of a clocking block is only supported as an input without a skew (or with #1step), in assertions outside of procedures with the clock of the clocking block");
+	engine.setSeverity(ClockVarUnsupported, DiagnosticSeverity::Error);
 	engine.setMessage(IsUnknownAlwaysFalse, "$isunknown is always false here, as undefined values are not modeled");
 	engine.setSeverity(IsUnknownAlwaysFalse, DiagnosticSeverity::Warning);
 

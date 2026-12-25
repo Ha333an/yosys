@@ -33,6 +33,16 @@ call|p: assert property (@(posedge clk) (a, $display("x")) |=> b);
 [Dd]isable|property q; disable iff (c) a; endproperty p: assert property (@(posedge clk) b |-> q);
 empty|p: assert property (@(posedge clk) a [*0]);
 too|p: assert property (@(posedge clk) first_match((a [*1:300]) ##1 (b [*1:300]) ##1 (c [*1:300])) |=> b);
+of a clocking block|clocking k @(posedge clk); input a, b, d; endclocking p: assert property (@(posedge clk2) k.a);
+of a clocking block|clocking k @(posedge clk); input a, b, d; endclocking p: assert property (@(negedge clk) k.a);
+of a clocking block|clocking k @(posedge clk); input a, b, d; endclocking p: assert property (@(k) disable iff (k.b) k.a);
+of a clocking block|clocking k @(posedge clk); input a, b, d; endclocking p: assert property (@(posedge clk iff k.b) k.a);
+of a clocking block|clocking k @(posedge clk); input a, b, d; endclocking p: assert property (@(k) $past(k.a, 1, 1, @(posedge clk2)));
+of a clocking block|clocking k @(posedge clk); input a, b, d; endclocking wire z = k.a; p: assert property (@(k) z);
+of a clocking block|clocking k @(posedge clk); input a, b, d; endclocking always @(posedge clk) p: assert property (k.a);
+of a clocking block|clocking k @(posedge clk); input #0 a; endclocking p: assert property (@(k) k.a);
+of a clocking block|clocking k @(posedge clk); default input #2; input a; endclocking p: assert property (@(k) k.a);
+of a clocking block|clocking k @(posedge clk); input negedge a; endclocking p: assert property (@(k) k.a);
 LIST
 # Without `multiclock on` the clocks aren't modeled, and the result would be wrong
 printf 'module top (input clk, clk2, a, b); p: assert property (@(posedge clk) a |=> @(posedge clk2) b); endmodule\n' > $T/m.sv

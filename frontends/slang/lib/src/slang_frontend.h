@@ -985,6 +985,10 @@ struct NetlistContext : GraphBuilder, public DiagnosticIssuer {
 	hashlib::dict<const ast::Scope*, std::string> scopes_remap;
 
 	// Cache per-symbol signal
+	// Inputs of clocking blocks which can be read in the current assertion, as
+	// they have the same value as the signal sampled by the assertion
+	hashlib::pool<const ast::Symbol*> readable_clock_vars;
+
 	hashlib::dict<const ast::Symbol*, ir::Value> wire_cache;
 
 	hashlib::pool<VariableBit> driven_variables;

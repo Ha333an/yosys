@@ -40,6 +40,9 @@ template <typename Func> void visit_netlist_variables(NetlistContext &netlist, F
 				// TODO: check
 				/* do not descend into procedural blocks */
 			},
+			[&](auto &, const ast::ClockingBlockSymbol &) {
+				/* the initializers are the connected signals */
+			},
 			[&](auto &visitor, const ast::GenerateBlockSymbol &symbol) {
 				/* stop at uninstantiated generate blocks */
 				if (symbol.isUninstantiated)

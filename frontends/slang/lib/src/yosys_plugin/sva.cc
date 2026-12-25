@@ -43,6 +43,18 @@ static const ast::AssertionInstanceExpression *get_instance(const ast::Assertion
 
 // The parts of a property specification: clock, disable condition, and the
 // property itself. They can be in a named property too.
+// The clock event of a clocking block if it is used as the event, as in `@(cb)`
+static const ast::TimingControl &resolve_clock(const ast::TimingControl &clocking)
+{
+	if (auto event = clocking.as_if<ast::SignalEventControl>()) {
+		auto symbol = event->expr.getSymbolReference();
+		if (symbol && ast::ClockingBlockSymbol::isKind(symbol->kind) && !event->iffCondition &&
+				event->edge == ast::EdgeKind::None)
+			return symbol->as<ast::ClockingBlockSymbol>().getEvent();
+	}
+	return clocking;
+}
+
 struct PropertyParts {
 	const ast::TimingControl *clocking = nullptr;
 	const ast::Expression *disable = nullptr;
@@ -55,7 +67,7 @@ struct PropertyParts {
 				auto &expr = body->as<ast::ClockingAssertionExpr>();
 				if (clocking)
 					break; // checked later with the other nested clocks
-				clocking = &expr.clocking;
+				clocking = &resolve_clock(expr.clocking);
 				body = &expr.expr;
 			} else if (ast::DisableIffAssertionExpr::isKind(body->kind)) {
 				auto &expr = body->as<ast::DisableIffAssertionExpr>();
@@ -104,12 +116,21 @@ static const ast::AssertionInstanceExpression *get_sequence_method(const ast::Ex
 // Finds the clocks inside of a property
 struct ClockFinder : public ast::ASTVisitor<ClockFinder, ast::VisitFlags::AllGood> {
 	std::vector<const ast::TimingControl *> found;
+	// Signals of clocking blocks, with the clock given to $past etc.
+	std::vector<std::pair<const ast::ValueExpressionBase *, const ast::TimingControl *>> clock_vars;
+	const ast::TimingControl *call_clock = nullptr;
 	bool has_matched = false;
 	int depth = 0;
 
+	void handle(const ast::ValueExpressionBase &expr)
+	{
+		if (ast::ClockVarSymbol::isKind(expr.symbol.kind))
+			clock_vars.push_back({&expr, call_clock});
+	}
+
 	void handle(const ast::ClockingAssertionExpr &expr)
 	{
-		found.push_back(&expr.clocking);
+		found.push_back(&resolve_clock(expr.clocking));
 		visitDefault(expr);
 	}
 
@@ -133,15 +154,21 @@ struct ClockFinder : public ast::ASTVisitor<ClockFinder, ast::VisitFlags::AllGoo
 			visitDefault(expr);
 		} else {
 			// Not the clocking events of $past etc.
+			auto outer = call_clock;
+			for (auto arg : expr.arguments())
+				if (arg->kind == ast::ExpressionKind::ClockingEvent)
+					call_clock = &resolve_clock(arg->as<ast::ClockingEventExpression>().timingControl);
 			for (auto arg : expr.arguments())
 				if (arg->kind != ast::ExpressionKind::ClockingEvent)
 					arg->visit(*this);
+			call_clock = outer;
 		}
 	}
 };
 
-std::optional<ir::Net> SvaGlobalClock::tick(const ast::TimingControl &clocking)
+std::optional<ir::Net> SvaGlobalClock::tick(const ast::TimingControl &event)
 {
+	auto &clocking = resolve_clock(event);
 	for (auto &[known, net] : clocks)
 		if (known == &clocking || known->isEquivalentTo(clocking))
 			return net;
@@ -642,8 +669,9 @@ public:
 			unsupported("different clocks in the operands of a sequence operator other than ##0 and ##1");
 	}
 
-	void check_clock(const ast::TimingControl &clocking)
+	void check_clock(const ast::TimingControl &clock_event)
 	{
+		auto &clocking = resolve_clock(clock_event);
 		auto &timing = procedural.timing;
 		if (timing.kind == ProcessTiming::EdgeTriggered && timing.triggers.size() == 1) {
 			auto &trigger = timing.triggers[0];
@@ -1516,6 +1544,22 @@ static bool same_clock(NetlistContext &netlist, const ast::TimingControl &a, con
 		   netlist.eval(x->expr) == netlist.eval(y->expr);
 }
 
+// An input of a clocking block is sampled just before the clock event of this
+// block, like the signals in an assertion.  So with the same clock, it is the
+// signal itself.
+static bool is_sampled_like_assertion(NetlistContext &netlist, const ast::ClockVarSymbol &var,
+									  const ast::TimingControl *clocking)
+{
+	auto parent = var.getParentScope();
+	if (!clocking || !parent || !ast::ClockingBlockSymbol::isKind(parent->asSymbol().kind))
+		return false;
+	auto &block = parent->asSymbol().as<ast::ClockingBlockSymbol>();
+	auto skew = var.inputSkew.hasValue() ? var.inputSkew : block.getDefaultInputSkew();
+	return var.direction == ast::ArgumentDirection::In && skew.edge == ast::EdgeKind::None &&
+		   (!skew.delay || skew.delay->kind == ast::TimingControlKind::OneStepDelay) &&
+		   same_clock(netlist, block.getEvent(), *clocking);
+}
+
 void process_freestanding_sva_property(NetlistContext &netlist,
 									   const ast::ConcurrentAssertionStatement &statement,
 									   const ast::StatementBlockSymbol *block,
@@ -1543,6 +1587,27 @@ void process_freestanding_sva_property(NetlistContext &netlist,
 		for (auto other : finder.found)
 			use_global_clock |= !same_clock(netlist, *clocking, *other);
 	}
+
+	netlist.readable_clock_vars.clear();
+	ClockFinder in_disable;
+	if (parts.disable)
+		parts.disable->visit(in_disable);
+	if (auto disable = find_default_disable(netlist, scope))
+		disable->visit(in_disable);
+	// The condition of disable iff isn't sampled
+	bool clock_vars_ok = clocking && in_disable.clock_vars.empty() && !use_global_clock;
+	for (auto [expr, call_clock] : finder.clock_vars) {
+		if (!clock_vars_ok || (call_clock && !same_clock(netlist, *clocking, *call_clock)) ||
+				!is_sampled_like_assertion(netlist, expr->symbol.as<ast::ClockVarSymbol>(), clocking)) {
+			netlist.add_diag(diag::ClockVarUnsupported, expr->sourceRange) << expr->symbol.name;
+			return;
+		}
+	}
+	for (auto &[expr, _] : finder.clock_vars)
+		netlist.readable_clock_vars.insert(&expr->symbol);
+	auto clear = std::unique_ptr<NetlistContext, void (*)(NetlistContext *)>(
+			&netlist, [](NetlistContext *netlist) { netlist->readable_clock_vars.clear(); });
+
 	if (clocking && use_global_clock) {
 		SvaGlobalClock global(netlist);
 		global.attribute_source = &statement;

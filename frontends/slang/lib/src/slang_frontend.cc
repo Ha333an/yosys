@@ -1471,6 +1471,15 @@ ir::Value EvalContext::operator()(ast::Expression const &expr)
 				return (*this)(*modport_port.getConnectionExpr());
 			}
 
+			if (symbol.kind == ast::SymbolKind::ClockVar) {
+				auto connection = symbol.as<ast::ValueSymbol>().getInitializer();
+				if (!connection || !netlist.readable_clock_vars.count(&symbol)) {
+					netlist.add_diag(diag::ClockVarUnsupported, expr.sourceRange) << symbol.name;
+					goto error;
+				}
+				return (*this)(*connection);
+			}
+
 			if (symbol.kind == ast::SymbolKind::LocalAssertionVar) {
 				auto found = sva_locals.find(&symbol);
 				if (found == sva_locals.end()) {
@@ -3046,9 +3055,12 @@ public:
 	}
 
 	void handle(const ast::ClockingBlockSymbol& symbol) {
-		// Without any signals, the clocking block is only of interest as the
-		// clock of assertions
-		if (symbol.membersOfType<ast::ClockVarSymbol>().empty())
+		// Without outputs, the clocking block is only of interest where its clock
+		// or its inputs are used
+		bool has_output = false;
+		for (auto &var : symbol.membersOfType<ast::ClockVarSymbol>())
+			has_output |= var.direction != ast::ArgumentDirection::In;
+		if (!has_output)
 			return;
 		if (!netlist.settings.ignore_timing.value_or(false))
 			netlist.add_diag(diag::GenericTimingUnsyn, symbol.location);
