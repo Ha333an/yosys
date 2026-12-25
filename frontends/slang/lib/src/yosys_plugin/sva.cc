@@ -337,6 +337,39 @@ private:
 		~RangeGuard() { translator.range = saved; }
 	};
 
+	static bool is_sequence(const ast::AssertionExpr &expr)
+	{
+		using Op = ast::BinaryAssertionOperator;
+		switch (expr.kind) {
+		case ast::AssertionExprKind::Simple:
+			if (auto instance = get_instance(expr))
+				return is_sequence(instance->body);
+			return true;
+		case ast::AssertionExprKind::SequenceConcat:
+		case ast::AssertionExprKind::SequenceWithMatch:
+		case ast::AssertionExprKind::FirstMatch:
+			return true;
+		case ast::AssertionExprKind::Clocking:
+			return is_sequence(expr.as<ast::ClockingAssertionExpr>().expr);
+		case ast::AssertionExprKind::Binary: {
+			auto &binary = expr.as<ast::BinaryAssertionExpr>();
+			switch (binary.op) {
+			case Op::And:
+			case Op::Or:
+				return is_sequence(binary.left) && is_sequence(binary.right);
+			case Op::Intersect:
+			case Op::Throughout:
+			case Op::Within:
+				return true;
+			default:
+				return false;
+			}
+		}
+		default:
+			return false;
+		}
+	}
+
 	static std::pair<uint32_t, uint32_t> bounds(const ast::SequenceRange &range)
 	{
 		return {range.min, range.max.value_or(SvaEngine::Unbounded)};
@@ -437,6 +470,13 @@ private:
 		}
 		default:
 			break;
+		}
+
+		if ((expr.op == Op::And || expr.op == Op::Or) && is_sequence(expr)) {
+			// The result is the same as with two properties, unless there
+			// is an empty match
+			if (engine.seq_nullable(sequence(expr.left)) || engine.seq_nullable(sequence(expr.right)))
+				return weak_or_strong(sequence(expr), default_strong);
 		}
 
 		Prop left = property(expr.left), right = property(expr.right);
@@ -745,7 +785,7 @@ static void process_property(const ast::ConcurrentAssertionStatement &statement,
 		}
 
 		if (cover && !can_fail)
-			translator.unsupported("cover statement of a property without a time limit");
+			add_warning(diag::SVANeverCovered);
 		if (!cover && negated_weak_sequence)
 			add_warning(diag::SVANegatedWeakSequence);
 		if (!cover && machine.has_liveness())

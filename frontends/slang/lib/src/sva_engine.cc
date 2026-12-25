@@ -143,7 +143,7 @@ SvaEngine::Prop SvaEngine::prop_exists(Seq s, Prop p, bool strong)
 	if (s == never || p == False)
 		// If `p` is false then even an incomplete match can't succeed
 		return False;
-	if (seqs[s].bounded)
+	if (seqs[s].bounded())
 		strong = true;
 	return add_prop({.kind = Kind::Exists, .a = s, .b = p, .flags = strong ? 1 : 0});
 }
@@ -219,13 +219,24 @@ SvaEngine::Prop SvaEngine::prop_not(Prop p)
 
 // ---- Sequences
 
+// Arithmetic on lengths, `Unbounded` stays as it is
+static uint32_t add_length(uint32_t a, uint32_t b)
+{
+	return (uint32_t)std::min<uint64_t>((uint64_t)a + b, SvaEngine::Unbounded);
+}
+
+static uint32_t multiply_length(uint32_t a, uint32_t b)
+{
+	return (uint32_t)std::min<uint64_t>((uint64_t)a * b, SvaEngine::Unbounded);
+}
+
 SvaEngine::Seq SvaEngine::seq_condition(Prop condition)
 {
 	if (!is_condition(condition))
 		throw std::logic_error("condition expected");
 	if (condition == False)
 		return never;
-	return add_seq({.kind = SeqKind::Condition, .a = condition});
+	return add_seq({.kind = SeqKind::Condition, .a = condition, .min_length = 1, .max_length = 1});
 }
 
 SvaEngine::Seq SvaEngine::seq_empty() { return add_seq({.kind = SeqKind::Empty, .nullable = true}); }
@@ -245,7 +256,8 @@ SvaEngine::Seq SvaEngine::seq_concat(Seq a, Seq b)
 			.a = a,
 			.b = b,
 			.nullable = seqs[a].nullable && seqs[b].nullable,
-			.bounded = seqs[a].bounded && seqs[b].bounded});
+			.min_length = add_length(seqs[a].min_length, seqs[b].min_length),
+			.max_length = add_length(seqs[a].max_length, seqs[b].max_length)});
 }
 
 SvaEngine::Seq SvaEngine::seq_fusion(Seq a, Seq b)
@@ -253,10 +265,12 @@ SvaEngine::Seq SvaEngine::seq_fusion(Seq a, Seq b)
 	if (a == never || b == never || seqs[a].kind == SeqKind::Empty ||
 			seqs[b].kind == SeqKind::Empty)
 		return never;
-	return add_seq({.kind = SeqKind::Fusion,
-			.a = a,
-			.b = b,
-			.bounded = seqs[a].bounded && seqs[b].bounded});
+	// Empty matches don't count, so both sides have one tick or more
+	uint32_t min = std::max(seqs[a].min_length, 1u) + (std::max(seqs[b].min_length, 1u) - 1);
+	uint32_t max = Unbounded;
+	if (seqs[a].bounded() && seqs[b].bounded())
+		max = add_length(seqs[a].max_length, seqs[b].max_length - 1);
+	return add_seq({.kind = SeqKind::Fusion, .a = a, .b = b, .min_length = min, .max_length = max});
 }
 
 SvaEngine::Seq SvaEngine::seq_repeat(Seq a, uint32_t min, uint32_t max)
@@ -277,7 +291,8 @@ SvaEngine::Seq SvaEngine::seq_repeat(Seq a, uint32_t min, uint32_t max)
 			.min = min,
 			.max = max,
 			.nullable = min == 0,
-			.bounded = max != Unbounded && seqs[a].bounded});
+			.min_length = multiply_length(min, seqs[a].min_length),
+			.max_length = multiply_length(max, seqs[a].max_length)});
 }
 
 SvaEngine::Seq SvaEngine::seq_delay(Seq a, uint32_t min, uint32_t max, Seq b)
@@ -320,9 +335,11 @@ SvaEngine::Seq SvaEngine::make_seq_or(std::vector<Seq> args)
 	if (set.size() == 1)
 		return *set.begin();
 	SeqNode node{.kind = SeqKind::Or, .args = std::vector<Seq>(set.begin(), set.end())};
+	node.min_length = Unbounded;
 	for (auto arg : set) {
 		node.nullable |= seqs[arg].nullable;
-		node.bounded &= seqs[arg].bounded;
+		node.min_length = std::min(node.min_length, seqs[arg].min_length);
+		node.max_length = std::max(node.max_length, seqs[arg].max_length);
 	}
 	return add_seq(std::move(node));
 }
@@ -339,7 +356,8 @@ SvaEngine::Seq SvaEngine::seq_and(Seq a, Seq b)
 			.a = a,
 			.b = b,
 			.nullable = seqs[a].nullable && seqs[b].nullable,
-			.bounded = seqs[a].bounded && seqs[b].bounded});
+			.min_length = std::max(seqs[a].min_length, seqs[b].min_length),
+			.max_length = std::max(seqs[a].max_length, seqs[b].max_length)});
 }
 
 SvaEngine::Seq SvaEngine::seq_intersect(Seq a, Seq b)
@@ -348,13 +366,18 @@ SvaEngine::Seq SvaEngine::seq_intersect(Seq a, Seq b)
 		return never;
 	if (a == b)
 		return a;
+	uint32_t min = std::max(seqs[a].min_length, seqs[b].min_length);
+	uint32_t max = std::min(seqs[a].max_length, seqs[b].max_length);
+	if (min > max)
+		return never;
 	if (a > b)
 		std::swap(a, b);
 	return add_seq({.kind = SeqKind::Intersect,
 			.a = a,
 			.b = b,
 			.nullable = seqs[a].nullable && seqs[b].nullable,
-			.bounded = seqs[a].bounded || seqs[b].bounded});
+			.min_length = min,
+			.max_length = max});
 }
 
 SvaEngine::Seq SvaEngine::seq_throughout(Prop condition, Seq b)
@@ -375,7 +398,10 @@ SvaEngine::Seq SvaEngine::seq_first_match(Seq a)
 	if (seqs[a].nullable)
 		// The empty match is the first one
 		return seq_empty();
-	return add_seq({.kind = SeqKind::FirstMatch, .a = a, .bounded = seqs[a].bounded});
+	return add_seq({.kind = SeqKind::FirstMatch,
+			.a = a,
+			.min_length = seqs[a].min_length,
+			.max_length = seqs[a].max_length});
 }
 
 void SvaEngine::merge_steps(std::vector<Step> &steps)
@@ -666,8 +692,49 @@ SvaEngine::Prop SvaEngine::strip_next(Prop p)
 	return make_nary(node.kind, std::move(args));
 }
 
-void SvaEngine::split(Prop p, std::vector<Prop> &out) const
+// Move `And` to the top, as each of its arguments can be a state of its own.
+// It also limits the number of different formulas which can be reached.
+SvaEngine::Prop SvaEngine::to_clauses(Prop p)
 {
+	const PropNode node = props[p];
+	if (node.kind != Kind::And && node.kind != Kind::Or)
+		return p;
+	auto found = clauses.find(p);
+	if (found != clauses.end())
+		return found->second;
+
+	count_work();
+	std::vector<Prop> args;
+	for (auto arg : node.args)
+		args.push_back(to_clauses(arg));
+
+	Prop ret;
+	if (node.kind == Kind::And) {
+		ret = make_nary(Kind::And, std::move(args));
+	} else {
+		ret = False;
+		for (auto arg : args) {
+			auto parts = [&](Prop q) {
+				return props[q].kind == Kind::And ? props[q].args : std::vector<Prop>{q};
+			};
+			std::vector<Prop> left = parts(ret), right = parts(arg), product;
+			if (left.size() * right.size() > max_clauses) {
+				ret = p;
+				break;
+			}
+			for (auto l : left)
+				for (auto r : right)
+					product.push_back(prop_or(l, r));
+			ret = make_nary(Kind::And, std::move(product));
+		}
+	}
+	clauses[p] = ret;
+	return ret;
+}
+
+void SvaEngine::split(Prop p, std::vector<Prop> &out)
+{
+	p = to_clauses(p);
 	if (p == True)
 		return;
 	if (props[p].kind == Kind::And)
@@ -750,12 +817,12 @@ int SvaEngine::pending(Prop p, bool top) const
 		break;
 	case Kind::Next: ret = pending(node.a, top); break;
 	case Kind::Exists:
-		if (!seqs[node.a].bounded)
+		if (!seqs[node.a].bounded())
 			ret = (node.flags & 1) ? PendingStrong : PendingWeak;
 		ret |= pending(node.b, false);
 		break;
 	case Kind::Forall:
-		if (!seqs[node.a].bounded)
+		if (!seqs[node.a].bounded())
 			ret = PendingWeak;
 		if (!top)
 			ret |= pending(node.b, false);

@@ -133,6 +133,7 @@ DiagCode SVARequiresClock(DiagSubsystem::Netlist, 1202);
 DiagCode SVANeverFails(DiagSubsystem::Netlist, 1203);
 DiagCode SVALiveness(DiagSubsystem::Netlist, 1204);
 DiagCode SVANegatedWeakSequence(DiagSubsystem::Netlist, 1205);
+DiagCode SVANeverCovered(DiagSubsystem::Netlist, 1206);
 DiagCode ErrorNonconstantArgument(DiagSubsystem::Netlist, 1078);
 DiagCode ReadmemFileNotFound(DiagSubsystem::Netlist, 1079);
 DiagCode ReadmemInvalidAddress(DiagSubsystem::Netlist, 1080);
@@ -386,6 +387,9 @@ void setup_messages(slang::DiagnosticEngine &engine)
 
 	engine.setMessage(SVANeverFails, "this property can't fail in finite time, so it doesn't check anything; use s_eventually or strong(...) if the sequence has to complete");
 	engine.setSeverity(SVANeverFails, DiagnosticSeverity::Warning);
+
+	engine.setMessage(SVANeverCovered, "no finite trace can show that this property holds, so the cover statement is never reached");
+	engine.setSeverity(SVANeverCovered, DiagnosticSeverity::Warning);
 
 	engine.setMessage(SVALiveness, "this property has a part without a time limit (liveness), which is only checked in the 'live' mode of SBY");
 	engine.setSeverity(SVALiveness, DiagnosticSeverity::Warning);

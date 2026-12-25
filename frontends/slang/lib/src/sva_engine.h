@@ -142,7 +142,8 @@ public:
 	std::string seq_text(Seq s) const;
 
 	size_t max_states = 4000;
-	size_t max_work = 400000;
+	size_t max_work = 200000;
+	size_t max_clauses = 256;
 
 private:
 	struct PropNode {
@@ -177,7 +178,10 @@ private:
 		uint32_t min = 0, max = 0;
 		std::vector<Seq> args;
 		bool nullable = false;
-		bool bounded = true;
+		// Limits for the length of the matches in ticks
+		uint32_t min_length = 0, max_length = 0;
+
+		bool bounded() const { return max_length != Unbounded; }
 
 		bool operator<(const SeqNode &o) const
 		{
@@ -201,6 +205,7 @@ private:
 	std::unordered_map<Seq, std::vector<Step>> linear_forms;
 	std::unordered_map<Prop, Prop> expansions;
 	std::unordered_map<Prop, Prop> negations;
+	std::unordered_map<Prop, Prop> clauses;
 	std::map<std::tuple<Prop, int, bool>, Prop> cofactors;
 	size_t work = 0;
 
@@ -227,7 +232,8 @@ private:
 	enum { PendingStrong = 1, PendingWeak = 2 };
 	int pending(Prop p, bool top) const;
 
-	void split(Prop p, std::vector<Prop> &out) const;
+	Prop to_clauses(Prop p);
+	void split(Prop p, std::vector<Prop> &out);
 	void transitions(Prop expanded, Prop condition, Prop &fail, std::map<Prop, Prop> &next);
 };
 
