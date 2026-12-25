@@ -16,6 +16,9 @@
 #include "slang/ast/types/Type.h"
 
 #include "slang_frontend.h"
+#ifndef SLANG_NO_YOSYS
+#include "yosys_plugin/backend_builder.h"
+#endif
 #include "variables.h"
 
 namespace slang_frontend {
@@ -126,6 +129,27 @@ void evaluate_decl_initializers(NetlistContext &netlist)
 	});
 }
 
+#ifndef SLANG_NO_YOSYS
+// Yosys attributes for signals without a driver, which have any value in
+// formal verification
+static std::optional<RTLIL::IdString> formal_attribute(NetlistContext &netlist, const ast::Symbol &symbol)
+{
+	for (auto attr : netlist.compilation.getAttributes(symbol)) {
+		if (!attr->getValue().isTrue())
+			continue;
+		if (attr->name == "anyconst")
+			return ID($anyconst);
+		if (attr->name == "anyseq")
+			return ID($anyseq);
+		if (attr->name == "allconst")
+			return ID($allconst);
+		if (attr->name == "allseq")
+			return ID($allseq);
+	}
+	return {};
+}
+#endif
+
 void finalize_variable_initialization(NetlistContext &netlist)
 {
 	visit_netlist_variables(netlist, [&](const ast::ValueSymbol &symbol) {
@@ -151,6 +175,10 @@ void finalize_variable_initialization(NetlistContext &netlist)
 			auto signal = netlist.convert_static(variable);
 			ir::Value cl, cr; // lhs/rhs of a new connection
 			TritVector attr_value(Trit::Sx, signal.size());
+#ifndef SLANG_NO_YOSYS
+			auto formal_cell = formal_attribute(netlist, *variable_symbol);
+			ir::Value formal_lhs;
+#endif
 			for (uint64_t i = 0; i < signal.size(); i++) {
 				VariableBit vbit(variable, i);
 				bool register_driven = netlist.register_driven_variables.count(vbit);
@@ -161,6 +189,12 @@ void finalize_variable_initialization(NetlistContext &netlist)
 				if (register_driven) {
 					attr_value.set(i, state);
 				} else {
+#ifndef SLANG_NO_YOSYS
+					if (!driven && formal_cell) {
+						formal_lhs.append(signal[i]);
+						continue;
+					}
+#endif
 					if (!driven) {
 						cl.append(signal[i]);
 						cr.append(state);
@@ -170,6 +204,14 @@ void finalize_variable_initialization(NetlistContext &netlist)
 
 			netlist.set_initialization(signal, attr_value);
 			netlist.connect(cl, cr);
+#ifndef SLANG_NO_YOSYS
+			if (!formal_lhs.empty()) {
+				auto cell = netlist.backend->canvas->addCell(netlist.backend->new_id(), *formal_cell);
+				cell->setParam(ID::WIDTH, (int)formal_lhs.size());
+				cell->setPort(ID::Y, formal_lhs);
+				transfer_attrs(netlist, *variable_symbol, cell);
+			}
+#endif
 		}
 	});
 }

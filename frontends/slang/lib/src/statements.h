@@ -625,7 +625,8 @@ public:
 			cell_name = netlist.backend->new_id();
 		}
 
-		auto cell = netlist.backend->canvas->addCell(std::move(cell_name), ID($check));
+		// Labels don't have to be unique, e.g. in unnamed blocks
+		auto cell = netlist.backend->canvas->addCell(netlist.backend->canvas->uniquify(cell_name), ID($check));
 
 		context.set_effects_trigger(cell);
 		cell->setParam(ID::FLAVOR, flavor);

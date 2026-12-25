@@ -999,6 +999,14 @@ struct NetlistContext : GraphBuilder, public DiagnosticIssuer {
 	// Initial variable state
 	hashlib::dict<VariableBit, Trit> initial_state;
 
+	// Non-blocking assignments in initial procedures, in their order
+	struct NonblockingInitial {
+		slang::SourceLocation loc;
+		std::vector<VariableBit> lvalue;
+		ir::Value rvalue;
+	};
+	std::vector<NonblockingInitial> nonblocking_initial;
+
 	// Flag to disable elaboration; we set this when `scopes_remap` is
 	// incomplete due to prior errors
 	bool disabled = false;

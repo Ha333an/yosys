@@ -12,6 +12,7 @@ one() {
 export -f one
 { for f in *.sv; do echo "${f%.sv} pass"; echo "${f%.sv} fail"; done | xargs -P 8 -L1 bash -c 'one $0 $1'
   ./errors.sh $Y && echo "ok   errors"
+  ./cutpoint_init.sh $Y
   if command -v suprove > /dev/null; then live/run.sh $Y "aiger suprove"; else echo "liveness tests skipped, suprove is missing"; fi
 } | tee $T/result
 ! grep -qE '^(FAIL|BAD)' $T/result

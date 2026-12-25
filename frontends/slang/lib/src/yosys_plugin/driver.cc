@@ -19,6 +19,8 @@
 #include "slang/ast/ASTVisitor.h"
 #include "slang/ast/Compilation.h"
 #include "slang/ast/SystemSubroutine.h"
+
+#include "kernel/sigtools.h"
 #include "slang/ast/symbols/AttributeSymbol.h"
 #include "slang/ast/symbols/CompilationUnitSymbols.h"
 #include "slang/ast/symbols/InstanceSymbols.h"
@@ -432,6 +434,90 @@ public:
 #endif
 // clang-format off
 
+// $initstate: this is the first step of formal verification
+class InitstateFunc : public ast::SystemSubroutine
+{
+public:
+	InitstateFunc() : ast::SystemSubroutine("$initstate", ast::SubroutineKind::Function) {}
+
+	const ast::Type &checkArguments(const ast::ASTContext &context, const Args &args,
+			slang::SourceRange range, const ast::Expression *) const final
+	{
+		auto &comp = context.getCompilation();
+		if (!checkArgCount(context, false, args, range, 0, 0))
+			return comp.getErrorType();
+		return comp.getBitType();
+	}
+
+	slang::ConstantValue eval(ast::EvalContext &context, const Args &, slang::SourceRange range,
+			const ast::CallExpression::SystemCallInfo &) const final
+	{
+		notConst(context, range);
+		return nullptr;
+	}
+};
+
+// Registers with a clock which has the attribute `gclk` change their value with
+// every step of formal verification
+static void convert_global_clock(BackendGraphBuilder &backend)
+{
+	auto module = backend.canvas;
+	bool found = false;
+	for (auto wire : module->wires())
+		found |= wire->get_bool_attribute(ID::gclk);
+	if (!found)
+		return;
+
+	SigMap sigmap(module);
+	pool<RTLIL::SigBit> clocks;
+	for (auto wire : module->wires())
+		if (wire->get_bool_attribute(ID::gclk))
+			for (auto bit : sigmap(wire))
+				clocks.insert(bit);
+
+	auto uses = [&](RTLIL::Cell *cell, RTLIL::IdString port) {
+		if (cell->hasPort(port))
+			for (auto bit : sigmap(cell->getPort(port)))
+				if (clocks.count(bit))
+					return true;
+		return false;
+	};
+
+	for (auto cell : std::vector<RTLIL::Cell *>(module->cells())) {
+		if (cell->type.in(ID($check), ID($print))) {
+			if (!uses(cell, ID::TRG))
+				continue;
+			if (cell->getParam(ID::TRG_WIDTH).as_int() != 1 || !cell->getParam(ID::TRG_POLARITY).as_bool())
+				log_error("The global clock can only be used with 'posedge', and without other events (%s).\n",
+						src_string(cell).c_str());
+			cell->setPort(ID::TRG, RTLIL::SigSpec());
+			cell->setParam(ID::TRG_ENABLE, false);
+			cell->setParam(ID::TRG_WIDTH, 0);
+			cell->setParam(ID::TRG_POLARITY, RTLIL::Const(RTLIL::State::Sx, 0));
+			continue;
+		}
+		if (!uses(cell, ID::CLK))
+			continue;
+		if (!cell->type.in(ID($dff), ID($dffe)) || !cell->getParam(ID::CLK_POLARITY).as_bool())
+			log_error("The global clock can only be used with 'posedge' for registers without an "
+					  "asynchronous reset, and not for memories (%s).\n",
+					src_string(cell).c_str());
+		if (cell->type == ID($dffe)) {
+			RTLIL::SigSpec d = cell->getPort(ID::D), q = cell->getPort(ID::Q), en = cell->getPort(ID::EN);
+			if (cell->getParam(ID::EN_POLARITY).as_bool())
+				d = module->Mux(backend.new_id(), q, d, en);
+			else
+				d = module->Mux(backend.new_id(), d, q, en);
+			cell->setPort(ID::D, d);
+			cell->unsetPort(ID::EN);
+			cell->unsetParam(ID::EN_POLARITY);
+		}
+		cell->type = ID($ff);
+		cell->unsetPort(ID::CLK);
+		cell->unsetParam(ID::CLK_POLARITY);
+	}
+}
+
 struct SlangFrontend : Frontend
 {
 	SlangFrontend() : Frontend("slang", "read SystemVerilog (slang)") {}
@@ -660,6 +746,7 @@ struct SlangFrontend : Frontend
 				log_cmd_error("Parsing failed; see full log for details\n");
 
 			auto compilation = driver.createCompilation();
+			compilation->addSystemSubroutine(std::make_shared<InitstateFunc>());
 
 			if (settings.extern_modules.value_or(true))
 				import_blackboxes_from_rtlil(driver.sourceManager, *compilation, design);
@@ -719,6 +806,7 @@ struct SlangFrontend : Frontend
 				emitted_module_names.push_back(netlist.backend->canvas->name);
 
 				populate_netlist(hqueue, netlist);
+				convert_global_clock(*netlist.backend);
 
 				slang::Diagnostics diags;
 				diags.append_range(netlist.issued_diagnostics);

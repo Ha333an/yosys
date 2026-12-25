@@ -237,11 +237,7 @@ void ProceduralContext::update_variable_state(slang::SourceLocation loc, Variabl
 				}
 			} else {
 				if (timing.kind == ProcessTiming::Initial) {
-					auto &diag = netlist.add_diag(diag::NonblockingAssignInInitialUnsupported, loc);
-					diag.addNote(diag::NoteIgnoreInitial, loc);
-					// We have issued the diagnostic, handle as blocking from
-					// this point onward.
-					blocking = true;
+					// Handled below
 				} else if (seen_blocking_assignment.count(chunk.variable)) {
 					auto &diag = netlist.add_diag(diag::NonblockingAssignmentAfterBlocking, loc);
 					diag << chunk.variable.get_symbol()->name;
@@ -271,6 +267,12 @@ void ProceduralContext::update_variable_state(slang::SourceLocation loc, Variabl
 
 		if (!rvalue.is_fully_const()) {
 			netlist.add_diag(diag::ErrorNonconstantInitialEval, loc);
+			return;
+		}
+
+		if (!blocking) {
+			// This takes effect after all the initial procedures
+			netlist.nonblocking_initial.push_back({loc, {lvalue.begin(), lvalue.end()}, rvalue});
 			return;
 		}
 

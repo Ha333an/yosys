@@ -490,7 +490,12 @@ ir::Value inside_comparison(EvalContext &eval, ir::Value left,
 	} else {
 		if (expr.type->isIntegral()) {
 			auto const_result = expr.eval(eval.const_);
-			require(expr, (bool) const_result);
+			if (!const_result) {
+				// Only constants can have wildcard bits
+				ir::Value expr_signal = eval(expr);
+				require(expr, expr_signal.size() == left.size());
+				return eval.netlist.Eq(left, expr_signal);
+			}
 			ast_invariant(expr, const_result.isInteger());
 			auto pat = svint_to_pattern(eval.netlist, const_result.integer(), /* match_x= */ true,
 								/* match_z= */ true, expr.sourceRange.start());
@@ -1428,6 +1433,7 @@ ir::Value EvalContext::operator()(ast::Expression const &expr)
 			// Parameters are constants; reading one across a preserved module
 			// boundary does not require resolving a net in the child instance.
 			if (!ast::ParameterSymbol::isKind(symbol.kind)
+					&& symbol.kind != ast::SymbolKind::EnumValue
 					&& !netlist.scopes_remap.count(symbol.getParentScope())
 					&& !netlist.check_hier_ref(symbol, expr.sourceRange)) {
 				goto error;
@@ -1449,6 +1455,13 @@ ir::Value EvalContext::operator()(ast::Expression const &expr)
 				if (auto converted = netlist.convert_const(exprconst, valsym.location))
 					return *converted;
 				return ir::Net(Trit::Sx).repeat(expr.type->getBitstreamWidth());
+			}
+
+			if (symbol.kind == ast::SymbolKind::EnumValue) {
+				// Not a constant expression if it is reached through an instance
+				auto &value = symbol.as<ast::EnumValueSymbol>().getValue();
+				require(symbol, value.isInteger());
+				return netlist.convert_svint(value.integer(), symbol.location);
 			}
 
 			if (ast::ModportPortSymbol::isKind(symbol.kind) &&
@@ -1741,6 +1754,10 @@ ir::Value EvalContext::operator()(ast::Expression const &expr)
 							slang::SVInt((int)call.type->getBitstreamWidth(), bits,
 										 call.type->isSigned()),
 							expr.sourceRange.start());
+#ifndef SLANG_NO_YOSYS
+				} else if (name == "$initstate") {
+					ret = ir::Net(netlist.backend->canvas->Initstate(netlist.backend->new_id()).as_bit());
+#endif
 				} else if (name == "$past") {
 					ret = handle_past(*this, call);
 				} else if (name == "$rose") {
@@ -1755,7 +1772,7 @@ ir::Value EvalContext::operator()(ast::Expression const &expr)
 					// All values are sampled ones in concurrent assertions
 					ast_invariant(expr, call.arguments().size() == 1);
 					ret = (*this)(*call.arguments()[0]);
-				} else if (name == "$isunknown" && in_sva_expression) {
+				} else if (name == "$isunknown") {
 					// Formal tools only know the values 0 and 1
 					netlist.add_diag(diag::IsUnknownAlwaysFalse, expr.sourceRange);
 					ret = ir::Net(Trit::S0).repeat(call.type->getBitstreamWidth());
@@ -3012,6 +3029,15 @@ public:
 			visitDefault(body);
 			// Now transfer initializers (possibly updated from initial statements)
 			// onto the netlist
+			{
+				ProceduralContext context(netlist, ProcessTiming::initial);
+				for (auto &item : netlist.nonblocking_initial) {
+					VariableBits lvalue;
+					for (auto bit : item.lvalue)
+						lvalue.append(bit);
+					context.do_simple_assign(item.loc, lvalue, item.rvalue, true);
+				}
+			}
 			finalize_variable_initialization(netlist);
 			finalize_special_nets(netlist);
 		} else {

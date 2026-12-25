@@ -1333,7 +1333,8 @@ static void process_property(const ast::ConcurrentAssertionStatement &statement,
 	}
 
 	auto add_check = [&](auto name, std::string flavor, ir::Net a) {
-		auto cell = netlist.backend->canvas->addCell(std::move(name), ID($check));
+		// Labels don't have to be unique, e.g. in unnamed blocks
+		auto cell = netlist.backend->canvas->addCell(netlist.backend->canvas->uniquify(name), ID($check));
 		procedural.set_effects_trigger(cell);
 		cell->setParam(ID::FLAVOR, flavor);
 		cell->setParam(ID::FORMAT, std::string(""));

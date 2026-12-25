@@ -1,0 +1,37 @@
+# The result has to be the same as with read_verilog
+read_slang <<EOT
+module top(input clk, input en, output reg [3:0] q, output reg [3:0] n, m, output [3:0] k, s, output i);
+	(* anyconst *) reg [3:0] c;
+	(* anyseq *) reg [3:0] a;
+	assign k = c, s = a, i = $initstate;
+	// all non-blocking assignments take effect after the blocking ones
+	initial begin n <= 3; m <= n; n <= 4; m[0] <= 1; end
+	initial begin n = 9; m = 0; q = 2; end
+	always @(posedge clk) begin n <= n + 1; m <= n; if (en) q <= c; end
+endmodule
+EOT
+select -assert-count 1 t:$anyconst
+select -assert-count 1 t:$anyseq
+select -assert-count 1 t:$initstate
+select -assert-count 1 w:n a:init=4'b0100 %i
+select -assert-count 1 w:q a:init=4'b0010 %i
+
+design -reset
+read_slang <<EOT
+module top;
+	(* gclk *) reg g;
+	(* anyseq *) reg en;
+	reg [3:0] n = 0, e = 0;
+	always @(posedge g) begin n <= n + 1; if (en) e <= e + 1; end
+	always @(posedge g) assert (e <= n || n < e);
+	always @(posedge g) assert (n != 5);
+endmodule
+EOT
+select -assert-count 2 t:$ff
+select -assert-none t:$dff t:$dffe
+select -assert-count 2 t:$check r:TRG_ENABLE=0 %i
+design -reset
+logger -expect error "global clock can only be used with 'posedge'" 1
+read_slang <<EOT
+module neg; (* gclk *) reg g; reg n; always @(negedge g) n <= !n; endmodule
+EOT

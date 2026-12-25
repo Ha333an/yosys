@@ -1,0 +1,14 @@
+# The items of 'inside' can be signals too
+read_slang <<EOT
+module top(input [2:0] x, a, b, input signed [3:0] s, input signed [3:0] t);
+	always_comb begin
+		assert ((x inside {a, b}) == (x == a || x == b));
+		assert ((x inside {a, 3'b1?0, [b:3'd6]}) == (x == a || (x[2] && !x[0]) || (x >= b && x <= 6)));
+		assert ((s inside {t, -4'sd3}) == (s == t || s == -3));
+	end
+endmodule
+EOT
+prep -top top
+chformal -lower
+select -assert-count 3 t:$assert
+sat -verify -prove-asserts top

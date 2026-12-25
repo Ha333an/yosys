@@ -1,0 +1,13 @@
+# A label in a loop, there is one check for each iteration
+read_slang <<EOT
+module top(input clk, input [3:0] a);
+	always_comb
+		for (int i = 0; i < 4; i++) begin
+			imm: assert (a[i] || !a[i]);
+		end
+	always_ff @(posedge clk)
+		for (int i = 0; i < 4; i++)
+			clocked: assert (a[i] || !a[i]);
+endmodule
+EOT
+select -assert-count 8 t:$check

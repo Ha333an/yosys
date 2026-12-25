@@ -1,0 +1,21 @@
+# An enum value which is reached through an instance is a constant
+read_slang <<EOT
+module sub(input clk, output logic q);
+	typedef enum logic [1:0] { Idle = 2, Busy = 1 } state_e;
+	state_e state;
+	always_ff @(posedge clk) state <= state == Idle ? Busy : Idle;
+	assign q = state == Busy;
+endmodule
+module top(input clk, input [1:0] x, output y, output [1:0] z);
+	sub s(.clk, .q());
+	assign y = x == s.Idle, z = s.Busy;
+	always_comb begin
+		assert (y == (x == 2'd2));
+		assert (z == 2'd1);
+	end
+endmodule
+EOT
+prep -flatten -top top
+chformal -lower
+select -assert-count 2 t:$assert
+sat -verify -prove-asserts top
