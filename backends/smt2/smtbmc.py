@@ -1161,6 +1161,12 @@ def escape_identifier(identifier):
         return identifier
     return "\\"+identifier+" "
 
+def escape_port(name):
+    # a dot in the name of a port is a part of the name, like for the members of an interface
+    if "." in name:
+        return "\\"+name+" "
+    return escape_identifier(name)
+
 
 
 def write_vlogtb_trace(steps, index):
@@ -1203,12 +1209,12 @@ def write_vlogtb_trace(steps, index):
 
         for name, width in primary_inputs:
             if name in clock_inputs:
-                print("  wire [%d:0] %s = clock;" % (width-1, escape_identifier("PI_"+name)), file=f)
+                print("  wire [%d:0] %s = clock;" % (width-1, escape_port("PI_"+name)), file=f)
             else:
-                print("  reg [%d:0] %s;" % (width-1, escape_identifier("PI_"+name)), file=f)
+                print("  reg [%d:0] %s;" % (width-1, escape_port("PI_"+name)), file=f)
 
         print("  %s UUT (" % escape_identifier(vlogtb_topmod), file=f)
-        print(",\n".join("    .%s(%s)" % (escape_identifier(name), escape_identifier("PI_"+name)) for name, _ in primary_inputs), file=f)
+        print(",\n".join("    .%s(%s)" % (escape_port(name), escape_port("PI_"+name)) for name, _ in primary_inputs), file=f)
         print("  );", file=f)
 
         print("`ifndef VERILATOR", file=f)
@@ -1285,9 +1291,9 @@ def write_vlogtb_trace(steps, index):
 
             for name, val in zip(pi_names, pi_values):
                 if i > 0:
-                    print("      %s <= %d'b%s;" % (escape_identifier("PI_"+".".join(name)), len(val), val), file=f)
+                    print("      %s <= %d'b%s;" % (escape_port("PI_"+".".join(name)), len(val), val), file=f)
                 else:
-                    print("    %s = %d'b%s;" % (escape_identifier("PI_"+".".join(name)), len(val), val), file=f)
+                    print("    %s = %d'b%s;" % (escape_port("PI_"+".".join(name)), len(val), val), file=f)
 
             for info in anyseqs:
                 if info[3] is not None:
