@@ -1020,6 +1020,8 @@ public:
 	struct Liveness {
 		// If `enable` holds then `reached` has to hold at that tick or later
 		ir::Net enable, reached;
+		// If set, this has to be the case again and again for a failure
+		std::optional<ir::Net> repeated = {};
 	};
 
 	// Conditions for the attempts not to stay in a loop forever. If `universal`
@@ -1027,12 +1029,16 @@ public:
 	std::vector<Liveness> liveness(bool universal)
 	{
 		std::vector<Liveness> ret;
-		std::vector<int> others;
+		std::vector<int> others, mixed;
 
 		for (size_t i = 0; i < machine.states.size(); i++) {
 			auto &state = machine.states[i];
 			if (!state.must_leave)
 				continue;
+			if (!state.alternatives.empty()) {
+				mixed.push_back((int)i);
+				continue;
+			}
 			if (state.loop_size != 1) {
 				others.push_back((int)i);
 				continue;
@@ -1045,11 +1051,20 @@ public:
 			ret.push_back(finish_liveness(active[i], netlist.LogicAnd(active[i], stay)));
 		}
 
-		if (others.empty())
+		if (others.empty() && mixed.empty())
 			return ret;
 		if (universal)
 			translator.unsupported("assumption of this property without a time limit");
+		if (!mixed.empty())
+			ret.push_back(follow_alternatives(mixed));
+		if (!others.empty())
+			ret.push_back(follow(others));
+		return ret;
+	}
 
+private:
+	Liveness follow(const std::vector<int> &others)
+	{
 		// Attempts can enter and leave these states at different times. Follow
 		// a single one of them, which the solver is free to choose.
 		int width = (int)others.size();
@@ -1076,13 +1091,90 @@ public:
 				next[it->second] = netlist.LogicOr(next[it->second], go);
 			}
 		}
-		ir::Value next_value;
-		for (auto net : next)
-			next_value.append(net);
+		ir::Value next_value = to_value(next);
 		add_registers(token, next_value);
-		ret.push_back(finish_liveness(alive, netlist.ReduceBool(next_value)));
+		return finish_liveness(alive, netlist.ReduceBool(next_value));
+	}
+
+	// The same for loops with strong and weak operators. All the alternatives
+	// of the chosen attempt are followed, and for each of them one obligation
+	// which is going to fail. That is chosen by the solver too.
+	Liveness follow_alternatives(const std::vector<int> &mixed)
+	{
+		int width = (int)machine.alternatives.size();
+		ir::Value token = netlist.add_placeholder_signal(width, "sva_token");
+		// The weak alternatives which are still to fail. Once all of them are
+		// gone the next ones are those of that time, and so on. The attempt
+		// fails if that goes on forever (this is the breakpoint construction for
+		// co-Buechi automata).
+		ir::Value open = netlist.add_placeholder_signal(width, "sva_weak");
+
+		std::vector<ir::Net> here;
+		for (int i = 0; i < width; i++)
+			here.push_back(token[i]);
+		ir::Net idle = netlist.LogicNot(netlist.ReduceBool(token));
+		for (auto i : mixed) {
+			ir::Net pick = netlist.LogicAnd(idle, netlist.LogicAnd(active[i], any_value()));
+			idle = netlist.LogicAnd(idle, netlist.LogicNot(pick));
+			for (auto id : machine.states[i].alternatives)
+				here[id] = netlist.LogicOr(here[id], pick);
+		}
+
+		ir::Net alive = Trit::S0, holds = Trit::S0;
+		std::vector<ir::Net> next(width, Trit::S0), next_open(width, Trit::S0);
+		for (int i = 0; i < width; i++) {
+			auto &alternative = machine.alternatives[i];
+			alive = netlist.LogicOr(alive, here[i]);
+			ir::Net undecided = netlist.LogicNot(condition(alternative.fail));
+			size_t count = alternative.obligations.size();
+			// Is there an obligation after this one?
+			std::vector<ir::Net> later(count + 1, Trit::S0);
+			for (size_t k = count; k-- > 0;)
+				later[k] = netlist.LogicOr(later[k + 1], condition(alternative.obligations[k].condition));
+			holds = netlist.LogicOr(holds, netlist.LogicAnd(here[i],
+					netlist.LogicAnd(undecided, netlist.LogicNot(later[0]))));
+			for (size_t k = 0; k < count; k++) {
+				auto &obligation = alternative.obligations[k];
+				ir::Net take = netlist.LogicAnd(undecided, condition(obligation.condition));
+				if (k + 1 < count)
+					take = netlist.LogicAnd(take, netlist.LogicOr(any_value(), netlist.LogicNot(later[k + 1])));
+				undecided = netlist.LogicAnd(undecided, netlist.LogicNot(take));
+				for (auto target : obligation.alternatives) {
+					next[target] = netlist.LogicOr(next[target], netlist.LogicAnd(here[i], take));
+					if (alternative.weak && machine.alternatives[target].weak)
+						next_open[target] = netlist.LogicOr(next_open[target],
+								netlist.LogicAnd(ir::Net(open[i]), take));
+				}
+			}
+		}
+
+		// The choice was wrong if one of the alternatives holds
+		for (auto &net : next)
+			net = netlist.LogicAnd(net, netlist.LogicNot(holds));
+		for (auto &net : next_open)
+			net = netlist.LogicAnd(net, netlist.LogicNot(holds));
+		ir::Net all_failed = netlist.LogicNot(netlist.ReduceBool(to_value(next_open)));
+		for (int i = 0; i < width; i++)
+			if (machine.alternatives[i].weak)
+				next_open[i] = netlist.LogicOr(next_open[i], netlist.LogicAnd(all_failed, next[i]));
+		ir::Value next_value = to_value(next);
+		add_registers(token, next_value);
+		add_registers(open, to_value(next_open));
+
+		Liveness ret = finish_liveness(alive, netlist.ReduceBool(next_value));
+		ret.repeated = netlist.LogicAnd(procedural.timing.background_enable, all_failed);
 		return ret;
 	}
+
+	static ir::Value to_value(const std::vector<ir::Net> &nets)
+	{
+		ir::Value ret;
+		for (auto net : nets)
+			ret.append(net);
+		return ret;
+	}
+
+public:
 
 	ir::Net condition(Prop prop)
 	{
@@ -1325,6 +1417,16 @@ static void process_property(const ast::ConcurrentAssertionStatement &statement,
 				add_with_enable(netlist.backend->canvas->uniquify(cell_name + "_clock"), "fair", tick, Trit::S1);
 		}
 		for (auto &item : liveness) {
+			if (item.repeated) {
+				// The solver chooses if it looks for a failure of this property.
+				// This way the condition has no influence on the other ones.
+				ir::Net look = ir::Net(netlist.backend->canvas->Anyconst(
+						netlist.backend->new_id("sva_look"), 1).as_bit());
+				add_with_enable(netlist.backend->canvas->uniquify(cell_name + "_repeat"), "fair",
+						netlist.LogicOr(*item.repeated, netlist.LogicNot(look)), Trit::S1);
+				item.enable = netlist.LogicAnd(item.enable, look);
+				item.reached = netlist.LogicOr(item.reached, netlist.LogicNot(look));
+			}
 			std::string live_flavor = flavor == "assume" ? "fair" : "live";
 			if (can_fail || &item != &liveness.front())
 				add_with_enable(netlist.backend->canvas->uniquify(cell_name + "_live"), live_flavor,

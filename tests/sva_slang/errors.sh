@@ -20,7 +20,6 @@ single clock edge|p: assert property (a |=> b);
 single clock edge|always @* p: assert property (a |=> b);
 single clock edge|initial p: assert property (a |=> b);
 recursive|property r(x); x and (1 |=> r(x)); endproperty p: assert property (@(posedge clk) r(a));
-strong and weak|p: assert property (@(posedge clk) a |-> s_eventually always b);
 local variable|property q; logic [3:0] x; (a, x = d) |=> d == x; endproperty p: assume property (@(posedge clk) q);
 local variable|property q; logic [3:0] x; (a, x = d) ##1 d == x; endproperty p: assert property (@(posedge clk) q);
 local variable|property q; logic [3:0] x; (a, x = d) [*2] |=> d == x; endproperty p: assert property (@(posedge clk) q);

@@ -285,6 +285,14 @@ SvaEngine::Prop SvaEngine::make_abort(Kind kind, Prop condition, Prop p)
 {
 	if (p == True || p == False)
 		return p;
+	const PropNode node = props[p];
+	if (node.kind == Kind::And || node.kind == Kind::Or) {
+		// Each part is aborted on its own
+		std::vector<Prop> args;
+		for (auto arg : node.args)
+			args.push_back(make_abort(kind, condition, arg));
+		return make_nary(node.kind, std::move(args));
+	}
 	return add_prop({.kind = kind, .a = condition, .b = p});
 }
 
@@ -999,6 +1007,58 @@ bool SvaEngine::is_wait(const Edge &edge, int state)
 				   [&](int atom) { return cofactor(edge.condition, atom, true) == False; });
 }
 
+// Can an attempt stay in `p` forever without failing?
+bool SvaEngine::is_weak(Prop p) const
+{
+	auto &node = props[p];
+	switch (node.kind) {
+	case Kind::Exists: return !seqs[node.a].bounded() && !(node.flags & 1);
+	case Kind::Forall: return !seqs[node.a].bounded();
+	case Kind::Until: return !(node.flags & 1);
+	case Kind::AcceptOn:
+	case Kind::RejectOn: return is_weak(node.b);
+	default: return false;
+	}
+}
+
+// Prepare the state for a loop with weak and strong operators
+void SvaEngine::add_alternatives(Machine &machine, State &state, Prop clause, std::map<Prop, int> &ids)
+{
+	const char *message = "too complex combination of strong and weak operators";
+	std::vector<std::pair<Prop, int>> todo;
+
+	auto get_list = [&](Prop clause) {
+		std::vector<int> ret;
+		auto list = props[clause].kind == Kind::Or ? props[clause].args : std::vector<Prop>{clause};
+		for (auto p : list) {
+			// `to_clauses` has given up
+			if (props[p].kind == Kind::And || props[p].kind == Kind::Or)
+				throw Unsupported(message);
+			auto [it, inserted] = ids.try_emplace(p, (int)ids.size());
+			if (inserted)
+				todo.push_back({p, it->second});
+			ret.push_back(it->second);
+		}
+		return ret;
+	};
+
+	state.alternatives = get_list(clause);
+	while (!todo.empty()) {
+		auto [p, id] = todo.back();
+		todo.pop_back();
+		if (id >= 1000)
+			throw Unsupported(message);
+		Alternative ret{.weak = is_weak(p), .fail = False};
+		std::map<Prop, Prop> next;
+		transitions(expand(p), True, ret.fail, next);
+		for (auto [target, condition] : next)
+			ret.obligations.push_back({condition, get_list(target)});
+		if ((int)machine.alternatives.size() <= id)
+			machine.alternatives.resize(id + 1);
+		machine.alternatives[id] = std::move(ret);
+	}
+}
+
 bool SvaEngine::Machine::has_liveness() const
 {
 	return std::any_of(states.begin(), states.end(), [](auto &state) { return state.must_leave; });
@@ -1059,6 +1119,7 @@ SvaEngine::Machine SvaEngine::compile(Prop p, bool safety_only)
 	std::vector<int> index(count, -1), low(count, 0), stack;
 	std::vector<bool> on_stack(count, false);
 	int counter = 0;
+	std::map<Prop, int> alternative_ids;
 	for (int root = 0; root < count; root++) {
 		if (index[root] >= 0)
 			continue;
@@ -1100,7 +1161,8 @@ SvaEngine::Machine SvaEngine::compile(Prop p, bool safety_only)
 					for (auto u : component)
 						flags |= pending(state_props[u], true);
 					if (flags == (PendingStrong | PendingWeak))
-						throw Unsupported("combination of strong and weak operators");
+						for (auto u : component)
+							add_alternatives(machine, machine.states[u], state_props[u], alternative_ids);
 					if (flags & PendingStrong)
 						for (auto u : component)
 							machine.states[u].must_leave = true;

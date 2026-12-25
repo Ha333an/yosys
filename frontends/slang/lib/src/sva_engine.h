@@ -121,10 +121,32 @@ public:
 		bool must_leave;
 		// Number of states in the loop
 		int loop_size;
+		// The loop has strong and weak operators, see `Alternative`. These are
+		// the alternatives of the state in that case.
+		std::vector<int> alternatives = {};
+	};
+
+	// For the attempts which stay in a loop with strong and weak operators
+	//
+	// A state is a list of alternatives, and the attempt fails if all of them
+	// do. A strong one fails if it stays forever, while a weak one has to fail
+	// at some tick. An alternative fails if one of its obligations does, and
+	// these are lists of alternatives again.
+	struct Alternative {
+		bool weak = false;
+		// It fails at this tick
+		Prop fail = 0;
+		struct Obligation {
+			Prop condition;
+			std::vector<int> alternatives;
+		};
+		// If it doesn't fail and there is no obligation then it holds
+		std::vector<Obligation> obligations = {};
 	};
 
 	struct Machine {
 		std::vector<State> states;
+		std::vector<Alternative> alternatives;
 		// States of a new attempt
 		std::vector<int> initial;
 		bool has_liveness() const;
@@ -238,6 +260,8 @@ private:
 	void count_work();
 	static int join_clocks(int a, int b);
 	void set_clocks(SeqNode &node) const;
+	bool is_weak(Prop p) const;
+	void add_alternatives(Machine &machine, State &state, Prop clause, std::map<Prop, int> &ids);
 	bool is_wait(const Edge &edge, int state);
 	std::set<int> clock_atoms;
 	Prop add_prop(PropNode node);
