@@ -1,0 +1,22 @@
+# There are more mutations than wires, cells and source locations. Without
+# source locations this was an endless loop.
+read_rtlil <<EOT
+module \top
+  wire width 8 input 1 \a
+  wire width 8 input 2 \b
+  wire width 8 output 3 \y
+  cell $xor $1
+    parameter \A_SIGNED 0
+    parameter \A_WIDTH 8
+    parameter \B_SIGNED 0
+    parameter \B_WIDTH 8
+    parameter \Y_WIDTH 8
+    connect \A \a
+    connect \B \b
+    connect \Y \y
+  end
+end
+EOT
+logger -expect log "Raw database size: 114" 2
+mutate -list 100 -seed 1 -o temp/mutate_no_src.txt
+mutate -list 20 -seed 1 -cfg weight_cover 0 -cfg weight_pq_mw 0 -cfg weight_pq_mb 0 -cfg weight_pq_mc 0 -cfg weight_pq_ms 0

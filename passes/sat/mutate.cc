@@ -314,8 +314,40 @@ void database_reduce(std::vector<mutate_t> &database, const mutate_opts_t &opts,
 	int best_cover_score = -1;
 	bool skip_cover = false;
 
+	// A queue gives only one mutation for each of its keys, and only mutations
+	// with a source location are candidates for the coverage. After that the
+	// remaining mutations are equivalent, so take any of them.
+	auto exhausted = [&]() {
+		return (opts.weight_cover <= 0 || skip_cover) &&
+			(opts.weight_pq_w <= 0 || primary_queue_wire.db.empty()) &&
+			(opts.weight_pq_b <= 0 || primary_queue_bit.db.empty()) &&
+			(opts.weight_pq_c <= 0 || primary_queue_cell.db.empty()) &&
+			(opts.weight_pq_s <= 0 || primary_queue_src.db.empty()) &&
+			(opts.weight_pq_mw <= 0 || primary_queue_module_wire.db.empty()) &&
+			(opts.weight_pq_mb <= 0 || primary_queue_module_bit.db.empty()) &&
+			(opts.weight_pq_mc <= 0 || primary_queue_module_cell.db.empty()) &&
+			(opts.weight_pq_ms <= 0 || primary_queue_module_src.db.empty());
+	};
+
 	while (GetSize(new_database) < N)
 	{
+		if (exhausted()) {
+			std::vector<mutate_t*> remaining;
+			for (auto &m : database)
+				if (!m.used)
+					remaining.push_back(&m);
+			while (GetSize(new_database) < N && !remaining.empty()) {
+				int idx = rng(GetSize(remaining));
+				mutate_t *m = remaining[idx];
+				remaining[idx] = remaining.back();
+				remaining.pop_back();
+				m->used = true;
+				coverdb.update(*m);
+				new_database.push_back(*m);
+			}
+			break;
+		}
+
 		int k = rng(total_weight);
 
 		k -= opts.weight_cover;
