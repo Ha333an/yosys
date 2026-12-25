@@ -77,6 +77,24 @@ struct Async2syncPass : public Pass {
 
 			SigBit initstate;
 
+			// signals that are used as async set, reset or load
+			pool<SigBit> async_controls;
+			for (auto cell : module->cells()) {
+				if (!cell->is_builtin_ff())
+					continue;
+				FfData ff(&initvals, cell);
+				if (ff.has_arst)
+					async_controls.insert(sigmap(ff.sig_arst));
+				if (ff.has_aload)
+					async_controls.insert(sigmap(ff.sig_aload));
+				if (ff.has_sr) {
+					for (auto bit : sigmap(ff.sig_set))
+						async_controls.insert(bit);
+					for (auto bit : sigmap(ff.sig_clr))
+						async_controls.insert(bit);
+				}
+			}
+
 			for (auto cell : vector<Cell*>(module->selected_cells()))
 			{
 				if (cell->type.in(ID($print), ID($check)))
@@ -90,8 +108,21 @@ struct Async2syncPass : public Pass {
 
 					int trg_width = cell->getParam(ID(TRG_WIDTH)).as_int();
 
-					if (trg_width > 1)
-						log_error("$check cell %s with TRG_WIDTH > 1 is not support by async2sync, use clk2fflogic.\n", cell);
+					// With an async reset in the sensitivity list the reset is a trigger, too. Here every step is a
+					// clock edge and a reset is only a level, so only the clock matters.
+					int trg_index = 0;
+					if (trg_width > 1) {
+						SigSpec triggers = sigmap(cell->getPort(ID::TRG));
+						int clocks = 0;
+						for (int i = 0; i < trg_width; i++)
+							if (!async_controls.count(triggers[i])) {
+								trg_index = i;
+								clocks++;
+							}
+						if (clocks != 1)
+							log_error("%s cell %s has several triggers and it is not clear which one is the clock, "
+									"use clk2fflogic (in SBY the option `multiclock on').\n", cell->type.unescape(), cell);
+					}
 
 					if (trg_width == 0) {
 						if (initstate == State::S0)
@@ -102,8 +133,8 @@ struct Async2syncPass : public Pass {
 					} else {
 						SigBit sig_en = cell->getPort(ID::EN);
 						SigSpec sig_args = cell->getPort(ID::ARGS);
-						bool trg_polarity = cell->getParam(ID(TRG_POLARITY)).as_bool();
-						SigBit sig_trg = cell->getPort(ID::TRG);
+						bool trg_polarity = cell->getParam(ID(TRG_POLARITY))[trg_index] == State::S1;
+						SigBit sig_trg = cell->getPort(ID::TRG)[trg_index];
 						Wire *sig_en_q = module->addWire(NEW_ID);
 						Wire *sig_args_q = module->addWire(NEW_ID, GetSize(sig_args));
 						sig_en_q->attributes.emplace(ID::init, State::S0);

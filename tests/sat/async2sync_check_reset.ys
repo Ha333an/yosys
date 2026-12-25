@@ -1,0 +1,55 @@
+# Assertions in a process with an async reset: only the clock is the trigger
+
+read_verilog -formal <<EOT
+module top(input clk, rst_n, en, output reg [2:0] n);
+	initial n = 0;
+	always @(posedge clk or negedge rst_n)
+		if (!rst_n) begin
+			n <= 0;
+			in_reset: assert (n == 0);
+		end else begin
+			n <= n == 5 ? 0 : n + en;
+			range: assert (n <= 5);
+			past: assert ($past(n) != 3 || n == 3 || n == 4 || n == 0);
+		end
+endmodule
+EOT
+hierarchy -top top
+proc
+async2sync
+chformal -lower
+opt_clean
+select -assert-count 3 t:$assert
+sat -verify -prove-asserts -tempinduct -tempinduct-baseonly -maxsteps 10 top
+
+design -reset
+read_verilog -formal <<EOT
+module top(input clk, rst_n, en, output reg [2:0] n);
+	initial n = 0;
+	always @(posedge clk or negedge rst_n)
+		if (!rst_n)
+			n <= 0;
+		else begin
+			n <= n == 5 ? 0 : n + en;
+			wrong: assert (n != 5);
+		end
+endmodule
+EOT
+hierarchy -top top
+proc
+async2sync
+chformal -lower
+opt_clean
+sat -falsify -prove-asserts -tempinduct -tempinduct-baseonly -maxsteps 10 top
+
+# two clocks: still an error
+design -reset
+read_verilog -formal <<EOT
+module top(input clk1, clk2, a);
+	always @(posedge clk1 or posedge clk2)
+		assert (a);
+endmodule
+EOT
+proc
+logger -expect error "not clear which one is the clock" 1
+async2sync
