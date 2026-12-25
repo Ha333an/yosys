@@ -1,0 +1,46 @@
+# The address of a read port depends on the data of another port of the same
+# memory.  That is no loop, in whatever order the ports are.
+read_verilog -formal <<EOT
+module top(input clk, we, input [2:0] s, wa, wd, output [2:0] a, b, c, x, y, z);
+  reg [2:0] rom [0:7];
+  reg [2:0] ram [0:7];
+  initial begin
+    rom[0] = 3; rom[1] = 0; rom[2] = 1; rom[3] = 6;
+    rom[4] = 2; rom[5] = 4; rom[6] = 7; rom[7] = 5;
+  end
+  assign c = rom[b];
+  assign a = rom[s];
+  assign b = rom[a];
+  always @(posedge clk)
+    if (we) ram[wa] <= wd;
+  assign y = ram[x];
+  assign x = ram[s];
+  // starts at the multiplexer, which is also in the address of another port
+  wire [2:0] v = wa[a] ? a : rom[a ^ 1];
+  assign z = wa[v] ? v : rom[v];
+  always @* assert (c != s);
+endmodule
+EOT
+prep -top top
+memory_nordff
+async2sync
+chformal -lower
+opt_clean
+select -assert-count 2 t:$mem_v2
+write_smt2 -wires mem_read_chain.smt2
+write_smt2 -wires -stbv mem_read_chain.smt2
+write_btor mem_read_chain.btor
+exec -expect-return 0 -- rm mem_read_chain.smt2 mem_read_chain.btor
+
+design -reset
+read_verilog <<EOT
+module top(input [2:0] s, output [2:0] a, b);
+  reg [2:0] rom [0:7];
+  initial begin rom[0] = 3; rom[1] = 0; rom[2] = 1; end
+  assign a = rom[b ^ s];
+  assign b = rom[a];
+endmodule
+EOT
+prep -top top
+logger -expect error "Found logic loop in module top. See read port" 1
+write_smt2 -wires mem_read_chain.smt2

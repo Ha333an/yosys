@@ -48,6 +48,12 @@ struct Smt2Worker
 	dict<Cell*, Mem*> mem_cells;
 	std::set<Mem*> memory_queue;
 
+	// A read port of a memory is exported when its data is used, and the
+	// remaining ones at the end, as the address of a port can depend on the
+	// data of another one.
+	dict<SigBit, std::pair<Mem*, int>> read_port_bits;
+	pool<std::pair<Mem*, int>> exported_read_ports, recursive_read_ports;
+
 	pool<SigBit> clock_posedge, clock_negedge;
 	vector<string> ex_state_eq, ex_input_eq;
 
@@ -156,26 +162,29 @@ struct Smt2Worker
 				for (auto bit : sigmap(port.data))
 					noclock.insert(bit);
 			}
-			for (auto &port : mem.rd_ports)
+			for (int i = 0; i < GetSize(mem.rd_ports); i++)
 			{
+				auto &port = mem.rd_ports[i];
 				if (port.clk_enable) {
 					SigSpec clk = sigmap(port.clk);
-					for (int i = 0; i < GetSize(clk); i++)
+					for (int j = 0; j < GetSize(clk); j++)
 					{
-						if (clk[i].wire == nullptr)
+						if (clk[j].wire == nullptr)
 							continue;
 						if (port.clk_polarity)
-							clock_posedge.insert(clk[i]);
+							clock_posedge.insert(clk[j]);
 						else
-							clock_negedge.insert(clk[i]);
+							clock_negedge.insert(clk[j]);
 					}
 				}
 				for (auto bit : sigmap(port.en))
 					noclock.insert(bit);
 				for (auto bit : sigmap(port.addr))
 					noclock.insert(bit);
-				for (auto bit : sigmap(port.data))
+				for (auto bit : sigmap(port.data)) {
 					noclock.insert(bit);
+					read_port_bits[bit] = std::make_pair(&mem, i);
+				}
 				Cell *driver = port.cell ? port.cell : mem.cell;
 				for (auto bit : sigmap(port.data)) {
 					if (bit_driver.count(bit))
@@ -332,7 +341,7 @@ struct Smt2Worker
 		sigmap.apply(bit);
 
 		if (bit_driver.count(bit)) {
-			export_cell(bit_driver.at(bit));
+			export_driver(bit);
 			sigmap.apply(bit);
 		}
 
@@ -368,7 +377,7 @@ struct Smt2Worker
 		while (orig_sig != sig) {
 			for (auto bit : sig)
 				if (bit_driver.count(bit))
-					export_cell(bit_driver.at(bit));
+					export_driver(bit);
 			orig_sig = sig;
 			sigmap.apply(sig);
 		}
@@ -537,6 +546,86 @@ struct Smt2Worker
 				get_id(module), idcounter, get_id(module), processed_expr, log_signal(sig_y)));
 		register_boolvec(sig_y, idcounter++);
 		recursive_cells.erase(cell);
+	}
+
+	void export_driver(RTLIL::SigBit bit)
+	{
+		export_cell(bit_driver.at(bit));
+
+		auto it = read_port_bits.find(bit);
+		if (memmode && it != read_port_bits.end())
+			export_read_port(it->second.first, it->second.second);
+	}
+
+	void export_read_port(Mem *mem, int i)
+	{
+		auto key = std::make_pair(mem, i);
+		auto &port = mem->rd_ports[i];
+
+		if (recursive_read_ports.count(key))
+			log_error("Found logic loop in module %s! See read port %d (%s) of memory %s.\n",
+					get_id(module), i, log_signal(port.data), get_id(mem->memid));
+
+		if (exported_read_ports.count(key))
+			return;
+
+		exported_read_ports.insert(key);
+		recursive_read_ports.insert(key);
+
+		int abits = max(1, ceil_log2(mem->size));
+		bool has_async_wr = false;
+		for (auto &wr_port : mem->wr_ports)
+			if (!wr_port.clk_enable)
+				has_async_wr = true;
+		string memstate = stringf("%s#%d#%s", get_id(module), memarrays.at(mem), has_async_wr ? "final" : "0");
+
+		if (port.clk_enable)
+			log_error("Read port %d (%s) of memory %s.%s is clocked. This is not supported by \"write_smt2\"! "
+					"Call \"memory\" with -nordff to avoid this error.\n", i, log_signal(port.data), mem->memid.unescape(), module);
+
+		SigSpec addr_sig = port.addr;
+		addr_sig.extend_u0(abits);
+		std::string addr = get_bv(addr_sig);
+
+		decls.push_back(stringf("(define-fun |%s_m:R%dA %s| ((state |%s_s|)) (_ BitVec %d) %s) ; %s\n",
+				get_id(module), i, get_id(mem->memid), get_id(module), abits, addr, log_signal(addr_sig)));
+
+		addr = stringf("(|%s_m:R%dA %s| state)", get_id(module), i, get_id(mem->memid));
+		std::string read_expr;
+
+		if (statebv)
+		{
+			read_expr = "#b";
+			for (int k = 0; k < mem->width; k++)
+				read_expr += "0";
+
+			for (int k = 0; k < mem->size; k++)
+				read_expr = stringf("(ite (= %s #b%s) ((_ extract %d %d) (|%s| state))\n  %s)",
+						addr, Const(k+mem->start_offset, abits).as_string(),
+						mem->width*(k+1)-1, mem->width*k, memstate, read_expr);
+
+			read_expr = "\n  " + read_expr;
+		}
+		else
+		{
+			read_expr = stringf("(select (|%s| state) %s)", memstate, addr);
+
+			if (mem->size < (1 << abits))
+				read_expr = stringf("(ite (bvult (bvsub %s #b%s) #b%s) %s #b%s)", addr,
+						Const(mem->start_offset, abits).as_string(), Const(mem->size, abits).as_string(),
+						read_expr, Const(0, mem->width).as_string());
+
+			read_expr = " " + read_expr;
+		}
+
+		decls.push_back(stringf("(define-fun |%s#%d| ((state |%s_s|)) (_ BitVec %d)%s) ; %s\n",
+				get_id(module), idcounter, get_id(module), mem->width, read_expr, log_signal(port.data)));
+
+		decls.push_back(stringf("(define-fun |%s_m:R%dD %s| ((state |%s_s|)) (_ BitVec %d) (|%s#%d| state))\n",
+				get_id(module), i, get_id(mem->memid), get_id(module), mem->width, get_id(module), idcounter));
+
+		register_bv(port.data, idcounter++);
+		recursive_read_ports.erase(key);
 	}
 
 	void export_cell(RTLIL::Cell *cell)
@@ -805,38 +894,6 @@ struct Smt2Worker
 				makebits(memstate, mem->width*mem->size, get_id(mem->memid));
 				decls.push_back(stringf("(define-fun |%s_m %s| ((state |%s_s|)) (_ BitVec %d) (|%s| state))\n",
 						get_id(module), get_id(mem->memid), get_id(module), mem->width*mem->size, memstate));
-
-				for (int i = 0; i < GetSize(mem->rd_ports); i++)
-				{
-					auto &port = mem->rd_ports[i];
-					SigSpec addr_sig = port.addr;
-					addr_sig.extend_u0(abits);
-					std::string addr = get_bv(addr_sig);
-
-					if (port.clk_enable)
-						log_error("Read port %d (%s) of memory %s.%s is clocked. This is not supported by \"write_smt2\"! "
-								"Call \"memory\" with -nordff to avoid this error.\n", i, log_signal(port.data), mem->memid.unescape(), module);
-
-					decls.push_back(stringf("(define-fun |%s_m:R%dA %s| ((state |%s_s|)) (_ BitVec %d) %s) ; %s\n",
-							get_id(module), i, get_id(mem->memid), get_id(module), abits, addr, log_signal(addr_sig)));
-
-					std::string read_expr = "#b";
-					for (int k = 0; k < mem->width; k++)
-						read_expr += "0";
-
-					for (int k = 0; k < mem->size; k++)
-						read_expr = stringf("(ite (= (|%s_m:R%dA %s| state) #b%s) ((_ extract %d %d) (|%s| state))\n  %s)",
-								get_id(module), i, get_id(mem->memid), Const(k+mem->start_offset, abits).as_string(),
-								mem->width*(k+1)-1, mem->width*k, memstate, read_expr);
-
-					decls.push_back(stringf("(define-fun |%s#%d| ((state |%s_s|)) (_ BitVec %d)\n  %s) ; %s\n",
-							get_id(module), idcounter, get_id(module), mem->width, read_expr, log_signal(port.data)));
-
-					decls.push_back(stringf("(define-fun |%s_m:R%dD %s| ((state |%s_s|)) (_ BitVec %d) (|%s#%d| state))\n",
-							get_id(module), i, get_id(mem->memid), get_id(module), mem->width, get_id(module), idcounter));
-
-					register_bv(port.data, idcounter++);
-				}
 			}
 			else
 			{
@@ -849,37 +906,6 @@ struct Smt2Worker
 
 				decls.push_back(stringf("(define-fun |%s_m %s| ((state |%s_s|)) (Array (_ BitVec %d) (_ BitVec %d)) (|%s| state))\n",
 						get_id(module), get_id(mem->memid), get_id(module), abits, mem->width, memstate));
-
-				for (int i = 0; i < GetSize(mem->rd_ports); i++)
-				{
-					auto &port = mem->rd_ports[i];
-					SigSpec addr_sig = port.addr;
-					addr_sig.extend_u0(abits);
-					std::string addr = get_bv(addr_sig);
-
-					if (port.clk_enable)
-						log_error("Read port %d (%s) of memory %s.%s is clocked. This is not supported by \"write_smt2\"! "
-								"Call \"memory\" with -nordff to avoid this error.\n", i, log_signal(port.data), mem->memid.unescape(), module);
-
-					decls.push_back(stringf("(define-fun |%s_m:R%dA %s| ((state |%s_s|)) (_ BitVec %d) %s) ; %s\n",
-							get_id(module), i, get_id(mem->memid), get_id(module), abits, addr, log_signal(addr_sig)));
-
-					addr = stringf("(|%s_m:R%dA %s| state)", get_id(module), i, get_id(mem->memid));
-					std::string read_expr = stringf("(select (|%s| state) %s)", memstate, addr);
-
-					if (mem->size < (1 << abits))
-						read_expr = stringf("(ite (bvult (bvsub %s #b%s) #b%s) %s #b%s)", addr,
-								Const(mem->start_offset, abits).as_string(), Const(mem->size, abits).as_string(),
-								read_expr, Const(0, mem->width).as_string());
-
-					decls.push_back(stringf("(define-fun |%s#%d| ((state |%s_s|)) (_ BitVec %d) %s) ; %s\n",
-							get_id(module), idcounter, get_id(module), mem->width, read_expr, log_signal(port.data)));
-
-					decls.push_back(stringf("(define-fun |%s_m:R%dD %s| ((state |%s_s|)) (_ BitVec %d) (|%s#%d| state))\n",
-							get_id(module), i, get_id(mem->memid), get_id(module), mem->width, get_id(module), idcounter));
-
-					register_bv(port.data, idcounter++);
-				}
 			}
 
 			memory_queue.insert(mem);
@@ -1248,6 +1274,9 @@ struct Smt2Worker
 
 			for (auto mem : this_mems)
 			{
+				for (int i = 0; i < GetSize(mem->rd_ports); i++)
+					export_read_port(mem, i);
+
 				int arrayid = memarrays.at(mem);
 
 				int abits = max(1, ceil_log2(mem->size));

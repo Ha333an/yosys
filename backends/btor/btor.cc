@@ -83,6 +83,12 @@ struct BtorWorker
 	vector<Mem> memories;
 	dict<Cell*, Mem*> mem_cells;
 
+	// A read port of a memory is exported when its data is used, as the
+	// address of a port can depend on the data of another one.
+	dict<SigBit, std::pair<Mem*, int>> read_port_bits;
+	pool<std::pair<Mem*, int>> exported_read_ports, recursive_read_ports;
+	dict<Mem*, int> mem_read_nid;
+
 	string indent, info_filename;
 	vector<string> info_lines;
 	dict<int, int> info_clocks;
@@ -247,6 +253,44 @@ struct BtorWorker
 
 		sig_nid[sig] = nid;
 		nid_width[nid] = GetSize(sig);
+	}
+
+	void export_driver(SigBit bit)
+	{
+		auto it = read_port_bits.find(bit);
+
+		if (it == read_port_bits.end() || !mem_read_nid.count(it->second.first))
+			export_cell(bit_cell.at(bit));
+		if (it != read_port_bits.end())
+			export_read_port(it->second.first, it->second.second);
+	}
+
+	void export_read_port(Mem *mem, int i)
+	{
+		auto key = std::make_pair(mem, i);
+		auto &port = mem->rd_ports[i];
+
+		if (recursive_read_ports.count(key))
+			log_error("Found topological loop while processing read port %d (%s) of memory %s.%s.\n",
+					i, log_signal(port.data), module, mem->memid.unescape());
+
+		if (exported_read_ports.count(key))
+			return;
+
+		exported_read_ports.insert(key);
+		recursive_read_ports.insert(key);
+
+		SigSpec ra = port.addr;
+		ra.extend_u0(std::max(1, ceil_log2(mem->size)));
+
+		int data_sid = get_bv_sid(mem->width);
+		int ra_nid = get_sig_nid(ra);
+		int rd_nid = next_nid++;
+
+		btorf("%d read %d %d %d\n", rd_nid, data_sid, mem_read_nid.at(mem), ra_nid);
+
+		add_nid_sig(rd_nid, port.data);
+		recursive_read_ports.erase(key);
 	}
 
 	void export_cell(Cell *cell)
@@ -936,18 +980,7 @@ struct BtorWorker
 				}
 			}
 
-			for (auto &port : mem->rd_ports)
-			{
-				SigSpec ra = port.addr;
-				ra.extend_u0(abits);
-
-				int ra_nid = get_sig_nid(ra);
-				int rd_nid = next_nid++;
-
-				btorf("%d read %d %d %d\n", rd_nid, data_sid, nid_head, ra_nid);
-
-				add_nid_sig(rd_nid, port.data);
-			}
+			mem_read_nid[mem] = nid_head;
 
 			if (!asyncwr)
 			{
@@ -1120,7 +1153,7 @@ struct BtorWorker
 						}
 						else
 						{
-							export_cell(bit_cell.at(bit));
+							export_driver(bit);
 							log_assert(bit_nid.count(bit));
 						}
 					}
@@ -1280,6 +1313,11 @@ struct BtorWorker
 			for (auto bit : sigmap(conn.second))
 				bit_cell[bit] = cell;
 		}
+
+		for (auto &mem : memories)
+			for (int i = 0; i < GetSize(mem.rd_ports); i++)
+				for (auto bit : sigmap(mem.rd_ports[i].data))
+					read_port_bits[bit] = std::make_pair(&mem, i);
 
 		for (auto wire : module->wires())
 		{
