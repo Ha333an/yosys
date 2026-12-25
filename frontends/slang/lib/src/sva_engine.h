@@ -52,6 +52,24 @@ public:
 	Prop atom(int id);
 	bool is_condition(Prop p) const;
 
+	// ---- Clocks
+	//
+	// Without a clock each step of the machine is a tick. A property with more
+	// than one clock is advanced in smaller steps, and the ticks of each clock
+	// are the steps where its atom holds. The conditions of a sequence then wait
+	// for the next tick, which can be the current step. All the clocks are
+	// expected to go on forever.
+	//
+	// Clock for the sequences which are built next, or `NoClock`
+	static constexpr int NoClock = 0, Mixed = -1, NoTick = -2;
+	Prop clock = NoClock;
+	// `p` holds at the next tick of the clock, or now if there is a tick
+	Prop prop_at(Prop clock, Prop p);
+	// Clock of the first and last tick, and of all of them
+	int first_clock(Seq s) const { return seqs[s].first_clock; }
+	int last_clock(Seq s) const { return seqs[s].last_clock; }
+	int common_clock(Seq s) const { return seqs[s].common_clock; }
+
 	// ---- Sequences
 	Seq seq_condition(Prop condition);
 	Seq seq_empty();
@@ -115,6 +133,9 @@ public:
 	// `safety_only`: leave out `must_leave`, just the failures in finite time
 	// are of interest
 	Machine compile(Prop p, bool safety_only = false);
+	// State machine for all the ends of the matches of a sequence: `fail` is
+	// set at each of them, and not just at the first one of an attempt
+	Machine compile_matches(Seq s);
 
 	// Set if a weak sequence without an upper bound was negated. Only the
 	// matches of the sequence are considered in that case.
@@ -134,6 +155,7 @@ public:
 		Until,
 		AcceptOn,
 		RejectOn,
+		At,
 	};
 	Kind kind(Prop p) const { return props[p].kind; }
 	int atom_id(Prop p) const { return props[p].a; }
@@ -181,6 +203,7 @@ private:
 		bool nullable = false;
 		// Limits for the length of the matches in ticks
 		uint32_t min_length = 0, max_length = 0;
+		int first_clock = NoTick, last_clock = NoTick, common_clock = NoTick;
 
 		bool bounded() const { return max_length != Unbounded; }
 
@@ -213,6 +236,10 @@ private:
 	Seq never;
 
 	void count_work();
+	static int join_clocks(int a, int b);
+	void set_clocks(SeqNode &node) const;
+	bool is_wait(const Edge &edge, int state);
+	std::set<int> clock_atoms;
 	Prop add_prop(PropNode node);
 	Seq add_seq(SeqNode node);
 	Prop make_nary(Kind kind, std::vector<Prop> args);

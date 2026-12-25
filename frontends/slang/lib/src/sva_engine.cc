@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <functional>
+#include <utility>
 
 namespace slang_frontend {
 
@@ -33,8 +34,55 @@ SvaEngine::Prop SvaEngine::add_prop(PropNode node)
 	return it->second;
 }
 
+int SvaEngine::join_clocks(int a, int b)
+{
+	if (a == b || b == NoTick)
+		return a;
+	return a == NoTick ? b : Mixed;
+}
+
+void SvaEngine::set_clocks(SeqNode &node) const
+{
+	auto join = [&](Seq a, Seq b) {
+		node.first_clock = join_clocks(seqs[a].first_clock, seqs[b].first_clock);
+		node.last_clock = join_clocks(seqs[a].last_clock, seqs[b].last_clock);
+		node.common_clock = join_clocks(seqs[a].common_clock, seqs[b].common_clock);
+	};
+	switch (node.kind) {
+	case SeqKind::Never:
+	case SeqKind::Empty: break;
+	case SeqKind::Condition:
+		node.first_clock = node.last_clock = node.common_clock = node.b;
+		break;
+	case SeqKind::Concat:
+		join(node.a, node.b);
+		if (!seqs[node.a].nullable)
+			node.first_clock = seqs[node.a].first_clock;
+		if (!seqs[node.b].nullable)
+			node.last_clock = seqs[node.b].last_clock;
+		break;
+	case SeqKind::Fusion:
+		join(node.a, node.b);
+		node.first_clock = seqs[node.a].first_clock;
+		node.last_clock = seqs[node.b].last_clock;
+		break;
+	case SeqKind::Repeat:
+	case SeqKind::FirstMatch: join(node.a, node.a); break;
+	case SeqKind::And:
+	case SeqKind::Intersect: join(node.a, node.b); break;
+	case SeqKind::Or:
+		for (auto arg : node.args) {
+			node.first_clock = join_clocks(node.first_clock, seqs[arg].first_clock);
+			node.last_clock = join_clocks(node.last_clock, seqs[arg].last_clock);
+			node.common_clock = join_clocks(node.common_clock, seqs[arg].common_clock);
+		}
+		break;
+	}
+}
+
 SvaEngine::Seq SvaEngine::add_seq(SeqNode node)
 {
+	set_clocks(node);
 	auto [it, inserted] = seq_ids.try_emplace(std::move(node), (Seq)seqs.size());
 	if (inserted) {
 		count_work();
@@ -75,7 +123,7 @@ void SvaEngine::merge_windows(std::set<Prop> &args)
 		uint32_t min, max;
 		Prop prop;
 	};
-	std::map<std::tuple<Seq, Prop, int>, std::vector<Window>> groups;
+	std::map<std::tuple<Seq, Prop, int, int>, std::vector<Window>> groups;
 
 	auto is_true = [&](Seq s) {
 		return seqs[s].kind == SeqKind::Condition && seqs[s].a == True;
@@ -87,24 +135,27 @@ void SvaEngine::merge_windows(std::set<Prop> &args)
 		auto &seq = seqs[node.a];
 		Window window{0, 0, arg};
 		Seq rest = node.a;
+		int gap_clock = seq.first_clock;
 		if (seq.kind == SeqKind::Concat) {
 			auto &gap = seqs[seq.a];
 			if (is_true(seq.a)) {
 				window.min = window.max = 1;
+				gap_clock = gap.b;
 				rest = seq.b;
 			} else if (gap.kind == SeqKind::Repeat && is_true(gap.a)) {
 				window.min = gap.min;
 				window.max = gap.max;
+				gap_clock = seqs[gap.a].b;
 				rest = seq.b;
 			}
 		}
-		groups[{rest, node.b, node.flags}].push_back(window);
+		groups[{rest, node.b, node.flags, gap_clock}].push_back(window);
 	}
 
 	for (auto &[key, windows] : groups) {
-		if (windows.size() < 2)
+		auto [rest, prop, flags, gap_clock] = key;
+		if (windows.size() < 2 || gap_clock < 0)
 			continue;
-		auto [rest, prop, flags] = key;
 		std::sort(windows.begin(), windows.end(), [](const Window &a, const Window &b) {
 			return std::tie(a.min, a.max, a.prop) < std::tie(b.min, b.max, b.prop);
 		});
@@ -118,7 +169,9 @@ void SvaEngine::merge_windows(std::set<Prop> &args)
 			if (end > i + 1) {
 				for (size_t j = i; j < end; j++)
 					args.erase(windows[j].prop);
+				Prop saved = std::exchange(clock, gap_clock);
 				Seq gap = seq_repeat(seq_condition(True), min, max);
+				clock = saved;
 				args.insert(prop_exists(seq_concat(gap, rest), prop, flags & 1));
 			}
 			i = end;
@@ -220,6 +273,14 @@ SvaEngine::Prop SvaEngine::prop_until(Prop a, Prop b, bool strong, bool with)
 	return add_prop({.kind = Kind::Until, .a = a, .b = b, .flags = (strong ? 1 : 0) | (with ? 2 : 0)});
 }
 
+SvaEngine::Prop SvaEngine::prop_at(Prop clock, Prop p)
+{
+	if (props[clock].kind != Kind::Atom)
+		throw std::logic_error("clock has to be an atom");
+	clock_atoms.insert(props[clock].a);
+	return add_prop({.kind = Kind::At, .a = clock, .b = p});
+}
+
 SvaEngine::Prop SvaEngine::make_abort(Kind kind, Prop condition, Prop p)
 {
 	if (p == True || p == False)
@@ -270,6 +331,7 @@ SvaEngine::Prop SvaEngine::prop_not(Prop p)
 		break;
 	case Kind::AcceptOn: ret = prop_reject_on(node.a, prop_not(node.b)); break;
 	case Kind::RejectOn: ret = prop_accept_on(node.a, prop_not(node.b)); break;
+	case Kind::At: ret = prop_at(node.a, prop_not(node.b)); break;
 	default: throw std::logic_error("unreachable");
 	}
 
@@ -296,7 +358,15 @@ SvaEngine::Seq SvaEngine::seq_condition(Prop condition)
 		throw std::logic_error("condition expected");
 	// `False` isn't the same as `never`: the attempt has to fail at the tick of
 	// the condition, as it could be aborted before
-	return add_seq({.kind = SeqKind::Condition, .a = condition, .min_length = 1, .max_length = 1});
+	//
+	// All the lengths are in ticks, no matter how long it takes
+	if (clock != NoClock)
+		clock_atoms.insert(props[clock].a);
+	return add_seq({.kind = SeqKind::Condition,
+			.a = condition,
+			.b = clock,
+			.min_length = 1,
+			.max_length = 1});
 }
 
 SvaEngine::Seq SvaEngine::seq_empty() { return add_seq({.kind = SeqKind::Empty, .nullable = true}); }
@@ -483,6 +553,17 @@ const std::vector<SvaEngine::Step> &SvaEngine::linear_form(Seq s)
 	auto it = linear_forms.find(s);
 	if (it == linear_forms.end()) {
 		auto steps = compute_linear_form(s);
+		Prop clock = seqs[s].first_clock;
+		if (clock > 0 && !seqs[s].nullable) {
+			// Nothing changes before the tick everything is waiting for
+			std::vector<Step> at_tick;
+			for (auto &step : steps) {
+				Prop condition = cofactor(step.condition, props[clock].a, true);
+				at_tick.push_back({prop_and(clock, condition), step.rest});
+			}
+			at_tick.push_back({prop_not(clock), s});
+			steps.swap(at_tick);
+		}
 		merge_steps(steps);
 		it = linear_forms.emplace(s, std::move(steps)).first;
 	}
@@ -501,7 +582,12 @@ std::vector<SvaEngine::Step> SvaEngine::compute_linear_form(Seq s)
 		break;
 
 	case SeqKind::Condition:
-		ret.push_back({node.a, End});
+		if (node.b == NoClock) {
+			ret.push_back({node.a, End});
+		} else {
+			ret.push_back({prop_and(node.b, node.a), End});
+			ret.push_back({prop_not(node.b), s});
+		}
 		break;
 
 	case SeqKind::Concat:
@@ -687,6 +773,9 @@ SvaEngine::Prop SvaEngine::expand(Prop p)
 			ret = prop_or(b, prop_and(a, make_next(p)));
 		break;
 	}
+	case Kind::At:
+		ret = prop_and(prop_or(prop_not(node.a), expand(node.b)), prop_or(node.a, make_next(p)));
+		break;
 	case Kind::AcceptOn:
 		ret = prop_or(node.a, abort_next(node.kind, node.a, expand(node.b)));
 		break;
@@ -893,6 +982,7 @@ int SvaEngine::pending(Prop p, bool top) const
 			ret |= pending(node.a, false);
 		ret |= pending(node.b, false);
 		break;
+	case Kind::At: ret = pending(node.b, false); break;
 	case Kind::AcceptOn:
 	case Kind::RejectOn: ret = pending(node.b, top); break;
 	default: break;
@@ -900,9 +990,35 @@ int SvaEngine::pending(Prop p, bool top) const
 	return ret;
 }
 
+// The edge is only taken while there is no tick of some clock. An attempt can't
+// go on like that forever.
+bool SvaEngine::is_wait(const Edge &edge, int state)
+{
+	return edge.target == state &&
+		   std::any_of(clock_atoms.begin(), clock_atoms.end(),
+				   [&](int atom) { return cofactor(edge.condition, atom, true) == False; });
+}
+
 bool SvaEngine::Machine::has_liveness() const
 {
 	return std::any_of(states.begin(), states.end(), [](auto &state) { return state.must_leave; });
+}
+
+SvaEngine::Machine SvaEngine::compile_matches(Seq s)
+{
+	// An additional atom at the end of the matches. It is false for the failures
+	// and true for the edges, so that the attempts go on after a match.
+	const int end = std::numeric_limits<int>::max();
+	Machine machine = compile(prop_forall(s, atom(end)), true);
+	for (auto &state : machine.states) {
+		state.fail = cofactor(state.fail, end, false);
+		for (auto &edge : state.edges)
+			edge.condition = cofactor(edge.condition, end, true);
+		state.edges.erase(std::remove_if(state.edges.begin(), state.edges.end(),
+								  [](const Edge &edge) { return edge.condition == False; }),
+				state.edges.end());
+	}
+	return machine;
 }
 
 SvaEngine::Machine SvaEngine::compile(Prop p, bool safety_only)
@@ -976,7 +1092,7 @@ SvaEngine::Machine SvaEngine::compile(Prop p, bool safety_only)
 				bool loop = component.size() > 1 ||
 						std::any_of(machine.states[done].edges.begin(),
 								machine.states[done].edges.end(),
-								[&](const Edge &e) { return e.target == done; });
+								[&](const Edge &e) { return e.target == done && !is_wait(e, done); });
 				if (loop) {
 					int flags = 0;
 					for (auto u : component)
@@ -1011,7 +1127,7 @@ std::string SvaEngine::seq_text(Seq s) const
 	switch (node.kind) {
 	case SeqKind::Never: return "never";
 	case SeqKind::Empty: return "empty";
-	case SeqKind::Condition: return text(node.a);
+	case SeqKind::Condition: return (node.b ? "@" + text(node.b) + " " : "") + text(node.a);
 	case SeqKind::Concat: return "(" + seq_text(node.a) + " ##1 " + seq_text(node.b) + ")";
 	case SeqKind::Fusion: return "(" + seq_text(node.a) + " ##0 " + seq_text(node.b) + ")";
 	case SeqKind::Repeat: return seq_text(node.a) + "[*" + range() + "]";
@@ -1052,6 +1168,7 @@ std::string SvaEngine::text(Prop p) const
 	case Kind::Until:
 		return "(" + text(node.a) + ((node.flags & 1) ? " s_until" : " until") +
 			   ((node.flags & 2) ? "_with " : " ") + text(node.b) + ")";
+	case Kind::At: return "at(" + text(node.a) + ") " + text(node.b);
 	case Kind::AcceptOn: return "accept_on(" + text(node.a) + ") " + text(node.b);
 	case Kind::RejectOn: return "reject_on(" + text(node.a) + ") " + text(node.b);
 	}

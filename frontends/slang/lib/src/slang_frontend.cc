@@ -915,11 +915,15 @@ ir::Value handle_past(EvalContext &eval, const ast::CallExpression &call)
 		return call.arguments()[i];
 	};
 
-	auto clock = get_sample_clock(eval, call, get_arg(3));
-	if (!clock)
-		return ir::Net(Trit::Sx).repeat(call.type->getBitstreamWidth());
-	if (auto gating = get_arg(2))
-		clock->enable = netlist.LogicAnd(clock->enable, netlist.ReduceBool(eval(*gating)));
+	bool global_clock = eval.sva_global_clock && !get_arg(3);
+	std::optional<SampleClock> clock;
+	ir::Net gate = get_arg(2) ? netlist.ReduceBool(eval(*get_arg(2))) : ir::Net(Trit::S1);
+	if (!global_clock) {
+		clock = get_sample_clock(eval, call, get_arg(3));
+		if (!clock)
+			return ir::Net(Trit::Sx).repeat(call.type->getBitstreamWidth());
+		clock->enable = netlist.LogicAnd(clock->enable, gate);
+	}
 
 	// Check num_cycles if specified (2nd argument)
 	int num_cycles = 1;
@@ -936,7 +940,8 @@ ir::Value handle_past(EvalContext &eval, const ast::CallExpression &call)
 	// Create a chain of DFFs for num_cycles delay
 	ir::Value prev_val = current_val;
 	for (int i = 0; i < num_cycles; i++)
-		prev_val = delay_by_one_cycle(netlist, *clock, prev_val, "$past");
+		prev_val = global_clock ? eval.sva_global_clock->past(eval.sva_tick, gate, prev_val)
+								: delay_by_one_cycle(netlist, *clock, prev_val, "$past");
 
 	return prev_val;
 }
@@ -948,13 +953,21 @@ ir::Value handle_sampled_value_func(EvalContext &eval, const ast::CallExpression
 {
 	NetlistContext &netlist = eval.netlist;
 
-	auto clock = get_sample_clock(eval, call, call.arguments().size() > 1 ? call.arguments()[1] : nullptr);
-	if (!clock)
-		return ir::Net(Trit::Sx).repeat(call.type->getBitstreamWidth());
+	auto clocking_arg = call.arguments().size() > 1 ? call.arguments()[1] : nullptr;
+	bool global_clock = eval.sva_global_clock &&
+			(!clocking_arg || clocking_arg->kind == ast::ExpressionKind::EmptyArgument);
+	std::optional<SampleClock> clock;
+	if (!global_clock) {
+		clock = get_sample_clock(eval, call, clocking_arg);
+		if (!clock)
+			return ir::Net(Trit::Sx).repeat(call.type->getBitstreamWidth());
+	}
 
 	auto arg = call.arguments()[0];
 	ir::Value current_val = eval(*arg);
-	ir::Value past_val = delay_by_one_cycle(netlist, *clock, current_val, "$past");
+	ir::Value past_val = global_clock
+			? eval.sva_global_clock->past(eval.sva_tick, Trit::S1, current_val)
+			: delay_by_one_cycle(netlist, *clock, current_val, "$past");
 
 	switch (kind) {
 	case SampledValueFunc::Stable:

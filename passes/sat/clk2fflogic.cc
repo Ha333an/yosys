@@ -288,6 +288,7 @@ struct Clk2fflogicPass : public Pass {
 
 				if (ff.has_gclk) {
 					// Already a $ff or $_FF_ cell.
+					cell->attributes.erase(ID(trg_on_gclk));
 					continue;
 				}
 

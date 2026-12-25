@@ -5,7 +5,8 @@ Y=$(realpath "$(command -v "${1:-yosys}")"); cd "$(dirname "$0")"; T=$(mktemp -d
 cp *.sv $T; export Y T
 one() {
 	cd $T; def=; [ $2 = fail ] && def='-D FAIL'
-	printf '[options]\nmode bmc\ndepth 12\nexpect %s\n[engines]\nsmtbmc yices\n[script]\nread_slang --top top %s %s.sv\nprep -top top\n[files]\n%s.sv\n' $2 "$def" $1 $1 > $1_$2.sby
+	depth=12; multi=; grep -q 'multiclock on' $1.sv && { depth=22; multi='multiclock on\n'; }
+	printf "[options]\nmode bmc\ndepth $depth\n$multi"'expect %s\n[engines]\nsmtbmc yices\n[script]\nread_slang --top top %s %s.sv\nprep -top top\n[files]\n%s.sv\n' $2 "$def" $1 $1 > $1_$2.sby
 	timeout 200 sby --yosys $Y -f $1_$2.sby > $1_$2.log 2>&1 && echo "ok   $1 $2" || { echo "FAIL $1 $2"; grep -E 'ERROR|failed' $1_$2.log | head -3; }
 }
 export -f one

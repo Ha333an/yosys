@@ -18,6 +18,7 @@
  */
 
 #include "kernel/yosys.h"
+#include "kernel/attributes/import_export.h"
 #include "kernel/log_help.h"
 #include "kernel/sigtools.h"
 #include "kernel/ffinit.h"
@@ -888,6 +889,11 @@ struct FormalFfPass : public Pass {
 
 				FfData ff(&initvals, cell);
 				bool emit = false;
+
+				// Set by read_slang and removed by clk2fflogic
+				if (flag_clk2ff && cell->get_bool_attribute(ID(trg_on_gclk)))
+					log_error("The property at %s has more than one clock, run clk2fflogic instead"
+							" (option 'multiclock on' of SBY).\n", src_string(cell));
 
 				if (flag_clk2ff && ff.has_clk) {
 					if (ff.sig_clk.is_fully_const())

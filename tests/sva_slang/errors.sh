@@ -10,8 +10,11 @@ while IFS='|' read -r expect code; do
 		echo "BAD rc=$rc: $code"; echo "$out" | grep ERROR | head -3; bad=1
 	fi
 done <<'LIST'
-one clock|p: assert property (@(posedge clk) a ##1 @(posedge clk2) b);
-one clock|p: assert property (@(posedge clk) a |=> @(negedge clk) b);
+different clocks|p: assert property ((@(posedge clk) a) and (@(posedge clk2) b));
+##0 and ##1|p: assert property (@(posedge clk) a ##2 @(posedge clk2) b);
+.|p: assert property (@(posedge clk) (a ##1 @(posedge clk2) b) intersect c);
+.|p: assert property (@(posedge clk) (a ##1 @(posedge clk2) b) [*2]);
+with other operators|sequence s; @(posedge clk2) a ##1 b; endsequence p: assert property (@(posedge clk) s.matched == c);
 one clock|always @(posedge clk) p: assert property (@(posedge clk2) a |=> b);
 single clock edge|p: assert property (a |=> b);
 single clock edge|always @* p: assert property (a |=> b);
@@ -28,12 +31,12 @@ local variable|property q; logic [3:0] x; a |=> d == x; endproperty p: assert pr
 local variable|property q; logic [3:0] x; ((a, x = d) |=> d == x) and d == x; endproperty p: assert property (@(posedge clk) q);
 assignment|property q; logic [3:0] x; (a, x += d) |=> d == x; endproperty p: assert property (@(posedge clk) q);
 call|p: assert property (@(posedge clk) (a, $display("x")) |=> b);
-matched|sequence s; @(posedge clk2) a ##1 b; endsequence p: assert property (@(posedge clk) s.matched);
-edge|p: assert property (@(clk) a |=> b);
-edge|p: assert property (@(edge clk) a |=> b);
-.|p: assert property (@(posedge clk or posedge clk2) a |=> b);
 [Dd]isable|property q; disable iff (c) a; endproperty p: assert property (@(posedge clk) b |-> q);
 empty|p: assert property (@(posedge clk) a [*0]);
 too|p: assert property (@(posedge clk) first_match((a [*1:300]) ##1 (b [*1:300]) ##1 (c [*1:300])) |=> b);
 LIST
+# Without `multiclock on` the clocks aren't modeled, and the result would be wrong
+printf 'module top (input clk, clk2, a, b); p: assert property (@(posedge clk) a |=> @(posedge clk2) b); endmodule\n' > $T/m.sv
+out=$($Y -p "read_slang --top top $T/m.sv; prep; async2sync; formalff -clk2ff" </dev/null 2>&1) || true
+echo "$out" | grep -q 'ERROR: .*multiclock on' || { echo "BAD: property with two clocks without clk2fflogic"; bad=1; }
 echo "$n cases"; exit $bad

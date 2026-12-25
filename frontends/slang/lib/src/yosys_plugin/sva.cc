@@ -87,15 +87,158 @@ struct PropertyParts {
 	}
 };
 
-struct ClockFinder : public ast::ASTVisitor<ClockFinder, ast::VisitFlags::Expressions> {
-	const ast::TimingControl *found = nullptr;
+// Is this a call of the method `triggered` or `matched` of a sequence?
+static const ast::AssertionInstanceExpression *get_sequence_method(const ast::Expression &expr, bool &matched)
+{
+	if (expr.kind != ast::ExpressionKind::Call)
+		return nullptr;
+	auto &call = expr.as<ast::CallExpression>();
+	auto name = call.getSubroutineName();
+	matched = name == "matched";
+	if (!call.isSystemCall() || (!matched && name != "triggered") || call.arguments().size() != 1 ||
+			call.arguments()[0]->kind != ast::ExpressionKind::AssertionInstance)
+		return nullptr;
+	return &call.arguments()[0]->as<ast::AssertionInstanceExpression>();
+}
+
+// Finds the clocks inside of a property
+struct ClockFinder : public ast::ASTVisitor<ClockFinder, ast::VisitFlags::AllGood> {
+	std::vector<const ast::TimingControl *> found;
+	bool has_matched = false;
+	int depth = 0;
 
 	void handle(const ast::ClockingAssertionExpr &expr)
 	{
-		if (!found)
-			found = &expr.clocking;
+		found.push_back(&expr.clocking);
+		visitDefault(expr);
+	}
+
+	void handle(const ast::AssertionInstanceExpression &expr)
+	{
+		// Recursive properties are rejected later
+		if (expr.isRecursiveProperty || depth > 100)
+			return;
+		depth++;
+		expr.body.visit(*this);
+		depth--;
+	}
+
+	void handle(const ast::CallExpression &expr)
+	{
+		bool matched;
+		if (auto instance = get_sequence_method(expr, matched)) {
+			has_matched |= matched;
+			handle(*instance);
+		} else if (!expr.isSystemCall()) {
+			visitDefault(expr);
+		} else {
+			// Not the clocking events of $past etc.
+			for (auto arg : expr.arguments())
+				if (arg->kind != ast::ExpressionKind::ClockingEvent)
+					arg->visit(*this);
+		}
 	}
 };
+
+std::optional<ir::Net> SvaGlobalClock::tick(const ast::TimingControl &clocking)
+{
+	for (auto &[known, net] : clocks)
+		if (known == &clocking || known->isEquivalentTo(clocking))
+			return net;
+
+	ir::Net ret = Trit::S0;
+	if (clocking.kind == ast::TimingControlKind::EventList) {
+		for (auto event : clocking.as<ast::EventListControl>().events) {
+			auto net = tick(*event);
+			if (!net)
+				return {};
+			ret = netlist.LogicOr(ret, *net);
+		}
+	} else if (clocking.kind == ast::TimingControlKind::SignalEvent) {
+		auto &event = clocking.as<ast::SignalEventControl>();
+		ir::Value value = netlist.eval(event.expr);
+		if (event.edge != ast::EdgeKind::None)
+			value = ir::Value(ir::Net(value[0]));
+		// There is no edge in the first step, as with the other registers
+		std::optional<Trit> init;
+		if (event.edge == ast::EdgeKind::PosEdge)
+			init = Trit::S1;
+		if (event.edge == ast::EdgeKind::NegEdge)
+			init = Trit::S0;
+		ir::Value before = netlist.add_placeholder_signal(value.size(), "sva_clock");
+		add_ff(value, before, init);
+		switch (event.edge) {
+		case ast::EdgeKind::PosEdge:
+			ret = netlist.LogicAnd(ir::Net(value[0]), netlist.LogicNot(ir::Net(before[0])));
+			break;
+		case ast::EdgeKind::NegEdge:
+			ret = netlist.LogicAnd(netlist.LogicNot(ir::Net(value[0])), ir::Net(before[0]));
+			break;
+		default: {
+			ir::Value started = netlist.add_placeholder_signal(1, "sva_started");
+			add_ff(ir::Value(ir::Net(Trit::S1)), started, Trit::S0);
+			ret = netlist.LogicAnd(ir::Net(started[0]), netlist.LogicNot(netlist.Eq(value, before)));
+			break;
+		}
+		}
+		if (event.iffCondition)
+			ret = netlist.LogicAnd(ret, sampled(netlist.ReduceBool(netlist.eval(*event.iffCondition))));
+	} else {
+		netlist.add_diag(diag::SVAClockingRequiresEdge, clocking.sourceRange);
+		return {};
+	}
+	clocks.push_back({&clocking, ret});
+	return ret;
+}
+
+std::vector<ir::Net> SvaGlobalClock::ticks() const
+{
+	std::vector<ir::Net> ret;
+	for (auto &[clocking, net] : clocks)
+		ret.push_back(net);
+	return ret;
+}
+
+void SvaGlobalClock::add_ff(ir::Value d, ir::Value q, std::optional<Trit> init)
+{
+	auto &backend = *netlist.backend;
+	auto cell = backend.canvas->addFf(backend.new_id("sva_ff"), d, q);
+	cell->set_bool_attribute(ID(trg_on_gclk));
+	if (attribute_source && attribute_source->syntax)
+		transfer_attrs(netlist, *attribute_source, cell);
+	if (init)
+		netlist.set_initialization(q, TritVector(*init, q.size()));
+}
+
+ir::Net SvaGlobalClock::sampled(ir::Net net)
+{
+	if (net == Trit::S0 || net == Trit::S1)
+		return net;
+	for (auto &[known, ret] : sampled_nets)
+		if (known == net)
+			return ret;
+	ir::Value ret = netlist.add_placeholder_signal(1, "sva_sampled");
+	// There is no tick in the first step, the initial value doesn't matter
+	add_ff(ir::Value(net), ret, Trit::S0);
+	sampled_nets.push_back({net, ir::Net(ret[0])});
+	return ir::Net(ret[0]);
+}
+
+ir::Value SvaGlobalClock::sampled(ir::Value value)
+{
+	ir::Value ret;
+	for (int i = 0; i < (int)value.size(); i++)
+		ret.append(sampled(ir::Net(value[i])));
+	return ret;
+}
+
+ir::Value SvaGlobalClock::past(ir::Net tick, ir::Net gate, ir::Value value)
+{
+	ir::Value stored = netlist.add_placeholder_signal(value.size(), "$past");
+	ir::Value next = netlist.Mux(stored, sampled(value), netlist.LogicAnd(tick, sampled(gate)));
+	add_ff(next, stored, {});
+	return next;
+}
 
 // Translates the AST of a property to the formulas of the engine
 class PropertyTranslator {
@@ -103,25 +246,191 @@ public:
 	SvaEngine engine;
 	std::vector<ir::Net> atoms;
 
-	PropertyTranslator(ProceduralContext &procedural, slang::SourceRange range, bool default_strong)
-		: procedural(procedural), netlist(procedural.netlist), default_strong(default_strong), range(range)
-	{}
+	// Set if the property has more than one clock
+	SvaGlobalClock *const global;
 
-	~PropertyTranslator() { forget_locals(0); }
+	PropertyTranslator(ProceduralContext &procedural, slang::SourceRange range, bool default_strong,
+					   SvaGlobalClock *global = nullptr)
+		: global(global), procedural(procedural), netlist(procedural.netlist),
+		  default_strong(default_strong), range(range), saved_global(procedural.eval.sva_global_clock),
+		  saved_tick(procedural.eval.sva_tick)
+	{
+		procedural.eval.sva_global_clock = global;
+	}
+
+	~PropertyTranslator()
+	{
+		forget_locals(0);
+		procedural.eval.sva_global_clock = saved_global;
+		procedural.eval.sva_tick = saved_tick;
+	}
+
+	// The clock of a part of the property
+	struct ClockScope {
+		PropertyTranslator &translator;
+		Prop saved_clock;
+		ir::Net saved_tick;
+		ClockScope(PropertyTranslator &translator, const ast::TimingControl &clocking)
+			: translator(translator), saved_clock(translator.engine.clock),
+			  saved_tick(translator.procedural.eval.sva_tick)
+		{
+			if (translator.global)
+				translator.set_clock(clocking);
+			else
+				translator.check_clock(clocking);
+		}
+		~ClockScope()
+		{
+			translator.engine.clock = saved_clock;
+			translator.procedural.eval.sva_tick = saved_tick;
+		}
+	};
+
+	// Atom for the ticks of a clock (only with `global`)
+	Prop clock_atom(const ast::TimingControl &clocking)
+	{
+		auto tick = global->tick(clocking);
+		if (!tick)
+			throw SvaAbort{};
+		return raw_condition(*tick, true);
+	}
+
+	void set_clock(const ast::TimingControl &clocking)
+	{
+		engine.clock = clock_atom(clocking);
+		procedural.eval.sva_tick = atoms.at(engine.atom_id(engine.clock));
+	}
+
+	// Clocks which the evaluation of the property starts with
+	void leading_clocks(const ast::AssertionExpr &expr, Prop clock, std::set<Prop> &out)
+	{
+		switch (expr.kind) {
+		case ast::AssertionExprKind::Simple:
+			if (auto instance = get_instance(expr))
+				return leading_clocks(instance_body(*instance), clock, out);
+			break;
+		case ast::AssertionExprKind::SequenceConcat: {
+			auto &first = expr.as<ast::SequenceConcatExpr>().elements[0];
+			if (first.delay.min == 0)
+				leading_clocks(*first.sequence, clock, out);
+			if (first.delay.max == 0u)
+				return;
+			break;
+		}
+		case ast::AssertionExprKind::SequenceWithMatch:
+			return leading_clocks(expr.as<ast::SequenceWithMatchExpr>().expr, clock, out);
+		case ast::AssertionExprKind::FirstMatch:
+			return leading_clocks(expr.as<ast::FirstMatchAssertionExpr>().seq, clock, out);
+		case ast::AssertionExprKind::StrongWeak:
+			return leading_clocks(expr.as<ast::StrongWeakAssertionExpr>().expr, clock, out);
+		case ast::AssertionExprKind::Abort:
+			return leading_clocks(expr.as<ast::AbortAssertionExpr>().expr, clock, out);
+		case ast::AssertionExprKind::Clocking: {
+			auto &clocking = expr.as<ast::ClockingAssertionExpr>();
+			return leading_clocks(clocking.expr, clock_atom(clocking.clocking), out);
+		}
+		case ast::AssertionExprKind::Unary: {
+			auto &unary = expr.as<ast::UnaryAssertionExpr>();
+			if (unary.op == ast::UnaryAssertionOperator::Not)
+				return leading_clocks(unary.expr, clock, out);
+			break;
+		}
+		case ast::AssertionExprKind::Binary: {
+			using Op = ast::BinaryAssertionOperator;
+			auto &binary = expr.as<ast::BinaryAssertionExpr>();
+			switch (binary.op) {
+			case Op::Until:
+			case Op::SUntil:
+			case Op::UntilWith:
+			case Op::SUntilWith: break;
+			case Op::OverlappedImplication:
+			case Op::NonOverlappedImplication:
+			case Op::OverlappedFollowedBy:
+			case Op::NonOverlappedFollowedBy: return leading_clocks(binary.left, clock, out);
+			default:
+				leading_clocks(binary.left, clock, out);
+				return leading_clocks(binary.right, clock, out);
+			}
+			break;
+		}
+		default: break;
+		}
+		out.insert(clock);
+	}
+
+	// Tick where the attempts start (only with `global`)
+	ir::Net start(const ast::AssertionExpr &body)
+	{
+		std::set<Prop> clocks;
+		leading_clocks(body, engine.clock, clocks);
+		if (clocks.size() != 1)
+			unsupported("property which starts with different clocks");
+		return atoms.at(engine.atom_id(*clocks.begin()));
+	}
 
 	enum class Polarity { Positive, Negative, Unknown };
 	bool allow_locals = false;
 
 	Prop condition(const ast::Expression &expr)
 	{
+		if (global) {
+			MethodFinder finder;
+			expr.visit(finder);
+			if (finder.found)
+				return method_condition(expr);
+		}
 		return net_condition(netlist.ReduceBool(procedural.eval.sva(expr)));
 	}
 
-	Prop net_condition(ir::Net net)
+	// Finds calls of `triggered` and `matched`
+	struct MethodFinder : public ast::ASTVisitor<MethodFinder, ast::VisitFlags::Expressions> {
+		bool found = false;
+		void handle(const ast::CallExpression &expr)
+		{
+			bool matched;
+			if (get_sequence_method(expr, matched))
+				found = true;
+			else
+				visitDefault(expr);
+		}
+	};
+
+	// The state of the other sequence is known in the current step, unlike all
+	// the other values, which are those of the step before
+	Prop method_condition(const ast::Expression &expr)
 	{
-		if (net == Trit::S0)
+		bool matched;
+		if (auto instance = get_sequence_method(expr, matched))
+			return raw_condition(sequence_end(*instance, matched));
+		if (expr.kind == ast::ExpressionKind::Conversion) {
+			auto &operand = expr.as<ast::ConversionExpression>().operand();
+			if (operand.type->getBitstreamWidth() == 1)
+				return condition(operand);
+		}
+		if (expr.kind == ast::ExpressionKind::UnaryOp) {
+			auto &unary = expr.as<ast::UnaryExpression>();
+			if (unary.op == ast::UnaryOperator::LogicalNot)
+				return engine.prop_not(condition(unary.operand()));
+		}
+		if (expr.kind == ast::ExpressionKind::BinaryOp) {
+			auto &binary = expr.as<ast::BinaryExpression>();
+			if (binary.op == ast::BinaryOperator::LogicalAnd)
+				return engine.prop_and(condition(binary.left()), condition(binary.right()));
+			if (binary.op == ast::BinaryOperator::LogicalOr)
+				return engine.prop_or(condition(binary.left()), condition(binary.right()));
+		}
+		unsupported("'triggered' or 'matched' in an expression with other operators than !, && and ||");
+	}
+
+	ir::Net sequence_end(const ast::AssertionInstanceExpression &instance, bool matched);
+
+	Prop net_condition(ir::Net net) { return raw_condition(global ? global->sampled(net) : net); }
+
+	Prop raw_condition(ir::Net net, bool always_atom = false)
+	{
+		if (net == Trit::S0 && !always_atom)
 			return SvaEngine::False;
-		if (net == Trit::S1)
+		if (net == Trit::S1 && !always_atom)
 			return SvaEngine::True;
 		for (size_t i = 0; i < atoms.size(); i++)
 			if (atoms[i] == net)
@@ -129,6 +438,9 @@ public:
 		atoms.push_back(net);
 		return engine.atom((int)atoms.size() - 1);
 	}
+
+	// Move a condition to the next tick if the property has more than one clock
+	Prop at_tick(Prop cond) { return global ? engine.prop_at(engine.clock, cond) : cond; }
 
 	// The polarity tells if the property is negated by the operators around it
 	Prop property(const ast::AssertionExpr &expr, Polarity polarity)
@@ -141,7 +453,7 @@ public:
 			if (auto instance = get_instance(expr); instance && !simple.repetition)
 				return property(instance_body(*instance), polarity);
 			if (!simple.repetition)
-				return condition(simple.expr);
+				return at_tick(condition(simple.expr));
 			return weak_or_strong(matched_sequence(expr, polarity), default_strong);
 		}
 		case ast::AssertionExprKind::SequenceConcat:
@@ -156,7 +468,7 @@ public:
 		}
 		case ast::AssertionExprKind::Clocking: {
 			auto &clocking = expr.as<ast::ClockingAssertionExpr>();
-			check_clock(clocking.clocking);
+			ClockScope scope(*this, clocking.clocking);
 			return property(clocking.expr, polarity);
 		}
 		case ast::AssertionExprKind::Unary:
@@ -167,13 +479,15 @@ public:
 		case ast::AssertionExprKind::Abort: {
 			auto &abort = expr.as<ast::AbortAssertionExpr>();
 			Prop cond = condition(abort.condition);
+			if (global && abort.isSync)
+				cond = engine.prop_and(engine.clock, cond);
 			Prop body = property(abort.expr, polarity);
 			return abort.action == ast::AbortAssertionExpr::Accept
 				? engine.prop_accept_on(cond, body) : engine.prop_reject_on(cond, body);
 		}
 		case ast::AssertionExprKind::Conditional: {
 			auto &conditional = expr.as<ast::ConditionalAssertionExpr>();
-			Prop cond = condition(conditional.condition);
+			Prop cond = at_tick(condition(conditional.condition));
 			Prop if_true = property(conditional.ifExpr, polarity);
 			Prop if_false = conditional.elseExpr ? property(*conditional.elseExpr, polarity) : SvaEngine::True;
 			return if_else(cond, if_true, if_false);
@@ -187,7 +501,7 @@ public:
 				for (auto item : case_.items[i].expressions)
 					cond = engine.prop_or(cond, net_condition(
 							netlist.Eq(value, procedural.eval.sva(*item))));
-				ret = if_else(cond, property(*case_.items[i].body, polarity), ret);
+				ret = if_else(at_tick(cond), property(*case_.items[i].body, polarity), ret);
 			}
 			return ret;
 		}
@@ -229,6 +543,10 @@ public:
 			for (auto &element : expr.as<ast::SequenceConcatExpr>().elements) {
 				auto [min, max] = bounds(element.delay);
 				Seq seq = sequence(*element.sequence);
+				bool one_or_none = min == max && max <= 1;
+				if (global && !one_or_none && (engine.first_clock(seq) != engine.clock ||
+						(ret && engine.last_clock(*ret) != engine.clock)))
+					unsupported("delay other than ##0 and ##1 between different clocks");
 				if (ret)
 					ret = engine.seq_delay(*ret, min, max, seq);
 				else if (max == 0)
@@ -255,7 +573,7 @@ public:
 		}
 		case ast::AssertionExprKind::Clocking: {
 			auto &clocking = expr.as<ast::ClockingAssertionExpr>();
-			check_clock(clocking.clocking);
+			ClockScope scope(*this, clocking.clocking);
 			return sequence(clocking.expr);
 		}
 		case ast::AssertionExprKind::Binary: {
@@ -263,12 +581,20 @@ public:
 			using Op = ast::BinaryAssertionOperator;
 			NoAssignments guard(*this, true);
 			if (binary.op == Op::Throughout) {
-				Prop cond = property(binary.left, Polarity::Unknown);
-				if (!engine.is_condition(cond))
+				const ast::AssertionExpr *left = &binary.left;
+				while (auto instance = get_instance(*left))
+					left = &instance_body(*instance);
+				if (!ast::SimpleAssertionExpr::isKind(left->kind) ||
+						left->as<ast::SimpleAssertionExpr>().repetition)
 					unsupported("sequence on the left side of 'throughout'");
-				return engine.seq_throughout(cond, sequence(binary.right));
+				Prop cond = condition(left->as<ast::SimpleAssertionExpr>().expr);
+				Seq right = sequence(binary.right);
+				require_single_clock(right);
+				return engine.seq_throughout(cond, right);
 			}
 			Seq left = sequence(binary.left), right = sequence(binary.right);
+			require_single_clock(left);
+			require_single_clock(right);
 			switch (binary.op) {
 			case Op::And: return engine.seq_and(left, right);
 			case Op::Or: return engine.seq_or(left, right);
@@ -292,7 +618,7 @@ public:
 				instance && !expr.as<ast::SimpleAssertionExpr>().repetition)
 			return non_vacuous(instance_body(*instance));
 		if (ast::ClockingAssertionExpr::isKind(expr.kind))
-			return non_vacuous(expr.as<ast::ClockingAssertionExpr>().expr);
+			return non_vacuous_clocked(expr.as<ast::ClockingAssertionExpr>());
 		if (ast::BinaryAssertionExpr::isKind(expr.kind)) {
 			auto &binary = expr.as<ast::BinaryAssertionExpr>();
 			using Op = ast::BinaryAssertionOperator;
@@ -302,6 +628,18 @@ public:
 					non_vacuous(binary.right), true);
 		}
 		return SvaEngine::True;
+	}
+
+	Prop non_vacuous_clocked(const ast::ClockingAssertionExpr &expr)
+	{
+		ClockScope scope(*this, expr.clocking);
+		return non_vacuous(expr.expr);
+	}
+
+	void require_single_clock(Seq seq)
+	{
+		if (global && engine.common_clock(seq) != engine.clock && engine.common_clock(seq) != SvaEngine::NoTick)
+			unsupported("different clocks in the operands of a sequence operator other than ##0 and ##1");
 	}
 
 	void check_clock(const ast::TimingControl &clocking)
@@ -383,6 +721,8 @@ private:
 	// Assignments of local variables are possible at the current place
 	bool assignments_allowed = false;
 	std::vector<const ast::Symbol *> locals;
+	SvaGlobalClock *saved_global;
+	ir::Net saved_tick;
 
 	struct NoAssignments {
 		PropertyTranslator &translator;
@@ -464,6 +804,7 @@ private:
 		if (repetition->kind != ast::SequenceRepetition::Consecutive)
 			unsupported("this repetition of a sequence");
 		auto [min, max] = bounds(repetition->range);
+		require_single_clock(seq);
 		return engine.seq_repeat(seq, min, max);
 	}
 
@@ -514,8 +855,21 @@ private:
 		assignments_allowed = allow_locals && polarity == Polarity::Positive;
 		Seq seq = sequence(expr);
 		assignments_allowed = saved;
-		if (next_tick)
-			seq = engine.seq_concat(seq, engine.seq_condition(SvaEngine::True));
+		if (next_tick) {
+			// With more than one clock this is just the next step, and what
+			// follows waits for its own clock
+			Prop clock = engine.clock;
+			engine.clock = SvaEngine::NoClock;
+			Seq step = engine.seq_condition(SvaEngine::True);
+			engine.clock = clock;
+			if (global && engine.seq_nullable(seq)) {
+				// An empty match goes on at the first tick instead
+				Seq tick = engine.seq_condition(SvaEngine::True);
+				seq = engine.seq_or(engine.seq_concat(engine.seq_fusion(seq, tick), step), tick);
+			} else {
+				seq = engine.seq_concat(seq, step);
+			}
+		}
 		return seq;
 	}
 
@@ -585,6 +939,12 @@ private:
 		if (expr.op == Op::Iff)
 			left_polarity = right_polarity = Polarity::Unknown;
 		Prop left = property(expr.left, left_polarity), right = property(expr.right, right_polarity);
+		if (global && (expr.op == Op::Until || expr.op == Op::SUntil || expr.op == Op::UntilWith ||
+				expr.op == Op::SUntilWith)) {
+			// Only the ticks count
+			left = engine.prop_or(engine.prop_not(engine.clock), left);
+			right = engine.prop_and(engine.clock, right);
+		}
 		switch (expr.op) {
 		case Op::And: return engine.prop_and(left, right);
 		case Op::Or: return engine.prop_or(left, right);
@@ -780,6 +1140,15 @@ private:
 
 	void add_registers(ir::Value q, ir::Value d)
 	{
+		if (translator.global) {
+			ir::Net enabled = netlist.LogicNot(disable);
+			ir::Value next;
+			for (int i = 0; i < (int)d.size(); i++)
+				next.append(netlist.LogicAnd(ir::Net(d[i]), enabled));
+			translator.global->add_ff(next, q, Trit::S0);
+			return;
+		}
+
 		auto &timing = procedural.timing;
 		auto &trigger = timing.triggers[0];
 		auto name = netlist.backend->new_id("sva_state");
@@ -794,13 +1163,38 @@ private:
 	}
 };
 
+// Is there a match of the sequence which ends in this step? For `matched` it
+// may also have ended earlier, but after the previous tick of the clock.
+ir::Net PropertyTranslator::sequence_end(const ast::AssertionInstanceExpression &instance, bool matched)
+{
+	PropertyTranslator translator(procedural, range, false, global);
+	auto &engine = translator.engine;
+	ir::Net tick = procedural.eval.sva_tick;
+	engine.clock = translator.raw_condition(tick, true);
+	auto &body = translator.instance_body(instance);
+	ir::Net start = translator.start(body);
+	Seq seq = translator.sequence(body);
+	auto machine = engine.compile_matches(seq);
+	MachineBuilder builder(translator, machine, procedural, start, Trit::S0);
+	if (!matched)
+		return builder.fail;
+
+	ir::Value waiting = netlist.add_placeholder_signal(1, "sva_matched");
+	global->add_ff(ir::Value(netlist.LogicOr(builder.fail,
+			netlist.LogicAnd(ir::Net(waiting[0]), netlist.LogicNot(tick)))), waiting, Trit::S0);
+	return ir::Net(waiting[0]);
+}
+
 // Process a 'concurrent assertion'
 //
-// The clock is part of the procedural context.
+// The clock is part of the procedural context, or `clocking` if there is more
+// than one.
 static void process_property(const ast::ConcurrentAssertionStatement &statement,
 							 const ast::StatementBlockSymbol *block,
 							 ProceduralContext &procedural, const PropertyParts &parts,
-							 const ast::Expression *default_disable)
+							 const ast::Expression *default_disable,
+							 SvaGlobalClock *global = nullptr,
+							 const ast::TimingControl *clocking = nullptr)
 {
 	auto &netlist = procedural.netlist;
 
@@ -859,7 +1253,7 @@ static void process_property(const ast::ConcurrentAssertionStatement &statement,
 		return cell;
 	};
 
-	PropertyTranslator translator(procedural, range, cover);
+	PropertyTranslator translator(procedural, range, cover, global);
 	auto &engine = translator.engine;
 
 	try {
@@ -867,6 +1261,10 @@ static void process_property(const ast::ConcurrentAssertionStatement &statement,
 		// variables would weaken an assumption.
 		using Polarity = PropertyTranslator::Polarity;
 		translator.allow_locals = flavor != "assume";
+		if (global) {
+			translator.set_clock(*clocking);
+			start = translator.start(*parts.body);
+		}
 		Prop prop = translator.property(*parts.body, cover ? Polarity::Negative : Polarity::Positive);
 		if (cover)
 			prop = engine.prop_and(prop, translator.non_vacuous(*parts.body));
@@ -881,13 +1279,14 @@ static void process_property(const ast::ConcurrentAssertionStatement &statement,
 			can_fail |= state.fail != SvaEngine::False;
 		}
 
-		if (engine.is_condition(prop)) {
+		// With more than one clock the condition is only of interest at the ticks
+		if (!global && engine.is_condition(prop)) {
 			MachineBuilder builder(translator, {}, procedural, start, disable);
 			add_check(cell_name, flavor, builder.condition(prop));
 			return;
 		}
 
-		if (has_registers && (procedural.timing.kind != ProcessTiming::EdgeTriggered ||
+		if (has_registers && !global && (procedural.timing.kind != ProcessTiming::EdgeTriggered ||
 				procedural.timing.triggers.size() != 1 || !procedural.timing_matches_process)) {
 			add_warning(diag::SVARequiresClock);
 			return;
@@ -920,6 +1319,11 @@ static void process_property(const ast::ConcurrentAssertionStatement &statement,
 			add_with_enable(cell_name, flavor, builder.fail, Trit::S1);
 		else if (can_fail || liveness.empty())
 			add_with_enable(cell_name, flavor, netlist.LogicNot(builder.fail), builder.fail_enable);
+		if (global && !liveness.empty() && flavor == "assert") {
+			// The clocks don't stop
+			for (auto tick : global->ticks())
+				add_with_enable(netlist.backend->canvas->uniquify(cell_name + "_clock"), "fair", tick, Trit::S1);
+		}
 		for (auto &item : liveness) {
 			std::string live_flavor = flavor == "assume" ? "fair" : "live";
 			if (can_fail || &item != &liveness.front())
@@ -953,7 +1357,7 @@ ir::Value sva_sequence_triggered(EvalContext &eval, const ast::CallExpression &c
 	try {
 		auto &instance = call.arguments()[0]->as<ast::AssertionInstanceExpression>();
 		Seq seq = translator.sequence(translator.instance_body(instance));
-		auto machine = engine.compile(engine.prop_forall(seq, SvaEngine::False), true);
+		auto machine = engine.compile_matches(seq);
 		MachineBuilder builder(translator, machine, *procedural, Trit::S1, Trit::S0);
 		return builder.fail;
 	} catch (const SvaEngine::Unsupported &error) {
@@ -990,6 +1394,25 @@ void process_sva_property(const ast::ConcurrentAssertionStatement &statement,
 					 find_default_disable(netlist, block ? block->getParentScope() : nullptr));
 }
 
+static void add_process(NetlistContext &netlist, const ast::ConcurrentAssertionStatement &statement,
+						ProceduralContext &procedure)
+{
+	RTLIL::Process *rtlil_proc = netlist.backend->canvas->addProcess(netlist.backend->new_id());
+	transfer_attrs(netlist, statement, rtlil_proc);
+#ifndef SLANG_MUX_LOWERING
+	procedure.copy_case_tree_into(rtlil_proc->root_case);
+#endif
+}
+
+static bool same_clock(NetlistContext &netlist, const ast::TimingControl &a, const ast::TimingControl &b)
+{
+	if (&a == &b || a.isEquivalentTo(b))
+		return true;
+	auto x = a.as_if<ast::SignalEventControl>(), y = b.as_if<ast::SignalEventControl>();
+	return x && y && x->edge == y->edge && !x->iffCondition && !y->iffCondition &&
+		   netlist.eval(x->expr) == netlist.eval(y->expr);
+}
+
 void process_freestanding_sva_property(NetlistContext &netlist,
 									   const ast::ConcurrentAssertionStatement &statement,
 									   const ast::StatementBlockSymbol *block,
@@ -998,15 +1421,34 @@ void process_freestanding_sva_property(NetlistContext &netlist,
 	PropertyParts parts(statement.propertySpec);
 	const ast::TimingControl *clocking = parts.clocking;
 
-	if (!clocking) {
-		ClockFinder finder;
-		parts.body->visit(finder);
-		clocking = finder.found;
-	}
+	ClockFinder finder;
+	parts.body->visit(finder);
+	if (!clocking && !finder.found.empty())
+		clocking = finder.found.front();
 	if (!clocking) {
 		auto symbol = netlist.compilation.getDefaultClocking(scope ? *scope : netlist.realm);
 		if (symbol && ast::ClockingBlockSymbol::isKind(symbol->kind))
 			clocking = &symbol->as<ast::ClockingBlockSymbol>().getEvent();
+	}
+
+	// Properties with more than one clock, or with a clock which isn't just the
+	// edge of a signal, are advanced with the global clock
+	bool use_global_clock = finder.has_matched;
+	if (clocking) {
+		auto event = clocking->as_if<ast::SignalEventControl>();
+		use_global_clock |= !event || (event->edge != ast::EdgeKind::PosEdge && event->edge != ast::EdgeKind::NegEdge);
+		for (auto other : finder.found)
+			use_global_clock |= !same_clock(netlist, *clocking, *other);
+	}
+	if (clocking && use_global_clock) {
+		SvaGlobalClock global(netlist);
+		global.attribute_source = &statement;
+		ProcessTiming implicit(ProcessTiming::Implicit);
+		ProceduralContext procedure(netlist, implicit);
+		process_property(statement, block, procedure, parts, find_default_disable(netlist, scope),
+						 &global, clocking);
+		add_process(netlist, statement, procedure);
+		return;
 	}
 
 	ProcessTiming timing(clocking ? ProcessTiming::EdgeTriggered : ProcessTiming::Implicit);
@@ -1045,11 +1487,7 @@ void process_freestanding_sva_property(NetlistContext &netlist,
 	ProceduralContext procedure(netlist, timing);
 	process_property(statement, block, procedure, parts, find_default_disable(netlist, scope));
 
-	RTLIL::Process *rtlil_proc = netlist.backend->canvas->addProcess(netlist.backend->new_id());
-	transfer_attrs(netlist, statement, rtlil_proc);
-#ifndef SLANG_MUX_LOWERING
-	procedure.copy_case_tree_into(rtlil_proc->root_case);
-#endif
+	add_process(netlist, statement, procedure);
 }
 
 };

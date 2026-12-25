@@ -504,6 +504,12 @@ struct EvalContext {
 	// is static, automatic, or is part of an expression casted to `const`
 	bool in_sva_expression = false;
 
+	// Set while evaluating a property with more than one clock. The property
+	// is advanced in steps of the global clock then.
+	class SvaGlobalClock *sva_global_clock = nullptr;
+	// There is a tick of the current clock of the property in this step
+	ir::Net sva_tick = Trit::S0;
+
 	// Values of the local variables of the current property
 	hashlib::dict<const ast::Symbol *, ir::Value> sva_locals;
 
@@ -1248,6 +1254,40 @@ void process_freestanding_sva_property(NetlistContext &netlist,
 									   const ast::Scope *scope);
 
 ir::Value sva_sequence_triggered(EvalContext &eval, const ast::CallExpression &call);
+
+// Steps of the global clock, for the properties with more than one clock
+//
+// Clocks are signals like others, and their edges are found by comparing with
+// the previous step. As with any other register the values from before the edge
+// are of interest, which are those of the previous step. The registers used here
+// ($ff) need the option `multiclock on` of SBY, as only then the clocks are
+// modeled; the attribute `trg_on_gclk` makes sure
+// of that.
+class SvaGlobalClock {
+public:
+	SvaGlobalClock(NetlistContext &netlist) : netlist(netlist) {}
+
+	// Is there a tick of the clock in this step? Emits a diagnostic and returns
+	// nothing if that isn't supported.
+	std::optional<ir::Net> tick(const ast::TimingControl &clocking);
+	// Value before the current step
+	ir::Net sampled(ir::Net net);
+	ir::Value sampled(ir::Value value);
+	// Sampled value of `value` as it was at the previous tick. As the result is
+	// going to be sampled too, it is one step ahead.
+	ir::Value past(ir::Net tick, ir::Net gate, ir::Value value);
+	void add_ff(ir::Value d, ir::Value q, std::optional<Trit> init);
+
+	std::vector<ir::Net> ticks() const;
+
+	// Source of the location for the registers
+	const ast::ConcurrentAssertionStatement *attribute_source = nullptr;
+
+private:
+	NetlistContext &netlist;
+	std::vector<std::pair<const ast::TimingControl *, ir::Net>> clocks;
+	std::vector<std::pair<ir::Net, ir::Net>> sampled_nets;
+};
 
 // slang_frontend.cc
 struct HierarchyQueue {
