@@ -1,0 +1,62 @@
+# A cut point has any value in the first step too, and not the initial value of
+# the register which was there before
+read_verilog -formal <<EOT
+module top(input clk, output reg [3:0] o);
+	reg [3:0] n = 0;
+	(* keep *) reg [3:0] k = 5;
+	initial o = 0;
+	always @(posedge clk) begin n <= n + 1; o <= n; k <= k + 2; end
+	wire [3:0] alias = n;
+	always @* assert (alias == n);
+endmodule
+EOT
+prep
+design -save gold
+
+# wire
+cutpoint top/n
+select -assert-none w:n a:init %i
+select -assert-count 1 w:k a:init=4'b0101 %i
+select -assert-count 1 w:o a:init=4'b0000 %i
+
+# output, the register itself keeps its value
+design -load gold
+cutpoint top/o
+select -assert-none w:o a:init %i
+select -assert-count 1 a:init=4'b0000 w:n %d
+
+# register cell
+design -load gold
+select -set ff w:n %ci1 t:$dff %i
+cutpoint @ff
+select -assert-none w:n a:init %i
+select -assert-count 1 w:k a:init=4'b0101 %i
+
+# some of the bits
+design -reset
+read_verilog -formal <<EOT
+module top(input clk, output [3:0] y);
+	reg [3:0] n = 9;
+	always @(posedge clk) n <= n + 1;
+	wire [1:0] low = n[1:0];
+	assign y = {n[3:2], low};
+endmodule
+EOT
+prep
+cutpoint top/low
+select -assert-count 1 w:n a:init=4'b10xx %i
+
+# the violation in the first step can be found
+design -reset
+read_verilog -formal <<EOT
+module top(input clk);
+	reg [3:0] n = 0;
+	reg first = 1;
+	always @(posedge clk) begin n <= n + 1; first <= 0; end
+	always @* if (first) assert (n == 0);
+endmodule
+EOT
+prep
+cutpoint top/n
+select -assert-none w:n a:init %i
+select -assert-count 1 a:init=1'1
