@@ -17,6 +17,7 @@
  *
  */
 
+#include "kernel/attributes/transfer.h"
 #include "kernel/register.h"
 #include "kernel/rtlil.h"
 #include "kernel/sigtools.h"
@@ -196,6 +197,13 @@ void proc_arst(RTLIL::Module *mod, RTLIL::Process *proc, SigMap &assign_map)
 
 	bool did_something = false;
 
+	// The registers of $past() sample their value with the clock and are not changed by a reset. The frontend assigns
+	// them unconditionally in the process that uses $past(), so with an async reset they get a process of their own.
+	dict<RTLIL::SyncRule *, std::vector<RTLIL::SyncAction>> past_actions;
+	auto is_past = [](const RTLIL::SyncAction &action) {
+		return action.lhs.is_wire() && action.lhs.as_wire()->name.begins_with("$past$");
+	};
+
 	while (proc->root_case.switches.size() == 1) {
 		RTLIL::SigSpec root_sig = proc->root_case.switches[0]->signal;
 
@@ -209,6 +217,12 @@ void proc_arst(RTLIL::Module *mod, RTLIL::Process *proc, SigMap &assign_map)
 					sync->type = sync->type == RTLIL::SyncType::STp ? RTLIL::SyncType::ST1 : RTLIL::SyncType::ST0;
 					arst_syncs.push_back(sync);
 					edge_syncs.erase(it);
+					for (auto edge_sync : proc->syncs) {
+						auto &actions = edge_sync->actions;
+						auto it = std::stable_partition(actions.begin(), actions.end(), [&](auto &action) { return !is_past(action); });
+						past_actions[edge_sync].insert(past_actions[edge_sync].end(), it, actions.end());
+						actions.erase(it, actions.end());
+					}
 					for (auto &action : sync->actions) {
 						action.rhs = apply_reset(mod, proc, sync, assign_map, root_sig, polarity, action.rhs, action.lhs);
 					}
@@ -234,6 +248,21 @@ void proc_arst(RTLIL::Module *mod, RTLIL::Process *proc, SigMap &assign_map)
 		}
 		if (!found)
 			break;
+	}
+
+	RTLIL::Process *past_proc = nullptr;
+	for (auto sync : edge_syncs) {
+		if (!past_actions.count(sync) || past_actions.at(sync).empty())
+			continue;
+		if (past_proc == nullptr) {
+			past_proc = mod->addProcess(NEW_ID);
+			copy_attributes(past_proc, proc);
+		}
+		RTLIL::SyncRule *past_sync = new RTLIL::SyncRule;
+		past_sync->type = sync->type;
+		past_sync->signal = sync->signal;
+		past_sync->actions = past_actions.at(sync);
+		past_proc->syncs.push_back(past_sync);
 	}
 
 	if (did_something) {

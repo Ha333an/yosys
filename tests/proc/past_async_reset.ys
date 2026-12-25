@@ -1,0 +1,17 @@
+# The registers of $past sample with the clock, an async reset doesn't change them
+read_verilog -formal past_async_reset.sv
+hierarchy -top top
+proc
+clk2fflogic
+chformal -lower
+opt_clean
+sat -verify -prove-asserts -tempinduct -tempinduct-baseonly -maxsteps 10 top
+
+design -reset
+read_verilog -formal -DWRONG past_async_reset.sv
+hierarchy -top top
+proc
+clk2fflogic
+chformal -lower
+opt_clean
+sat -falsify -prove-asserts -tempinduct -tempinduct-baseonly -maxsteps 10 top
