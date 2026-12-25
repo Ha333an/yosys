@@ -2276,7 +2276,7 @@ public:
 				if (ast::ConcurrentAssertionStatement::isKind(body->kind)) {
 #ifndef SLANG_NO_YOSYS
 					process_freestanding_sva_property(netlist, body->as<ast::ConcurrentAssertionStatement>(),
-													  block_symbol);
+													  block_symbol, symbol.getParentScope());
 #else
 					netlist.add_diag(diag::AssertionUnsupported, body->sourceRange);
 #endif

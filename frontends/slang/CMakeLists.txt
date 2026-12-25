@@ -14,6 +14,8 @@ yosys_frontend(slang
     lib/src/yosys_plugin/ir.cc
     lib/src/yosys_plugin/ir.h
     lib/src/yosys_plugin/sva.cc
+    lib/src/sva_engine.cc
+    lib/src/sva_engine.h
     lib/src/addressing.cc
     lib/src/async_pattern.cc
     lib/src/async_pattern.h

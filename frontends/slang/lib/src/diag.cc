@@ -127,6 +127,12 @@ DiagCode UnsupportedSystemTask(DiagSubsystem::Netlist, 1074);
 DiagCode UnsupportedSVAFeature(DiagSubsystem::Netlist, 1075);
 DiagCode RepetitionsUnsupported(DiagSubsystem::Netlist, 1076);
 DiagCode SVAClockingRequiresEdge(DiagSubsystem::Netlist, 1077);
+DiagCode SVAFeatureUnsupported(DiagSubsystem::Netlist, 1200);
+DiagCode SVAMultiClockUnsupported(DiagSubsystem::Netlist, 1201);
+DiagCode SVARequiresClock(DiagSubsystem::Netlist, 1202);
+DiagCode SVANeverFails(DiagSubsystem::Netlist, 1203);
+DiagCode SVALiveness(DiagSubsystem::Netlist, 1204);
+DiagCode SVANegatedWeakSequence(DiagSubsystem::Netlist, 1205);
 DiagCode ErrorNonconstantArgument(DiagSubsystem::Netlist, 1078);
 DiagCode ReadmemFileNotFound(DiagSubsystem::Netlist, 1079);
 DiagCode ReadmemInvalidAddress(DiagSubsystem::Netlist, 1080);
@@ -368,6 +374,24 @@ void setup_messages(slang::DiagnosticEngine &engine)
 
 	engine.setMessage(SVAClockingRequiresEdge, "SVA clocking requires a signal edge");
 	engine.setSeverity(SVAClockingRequiresEdge, DiagnosticSeverity::Error);
+
+	engine.setMessage(SVAFeatureUnsupported, "encountered unsupported SVA feature: {}");
+	engine.setSeverity(SVAFeatureUnsupported, DiagnosticSeverity::Error);
+
+	engine.setMessage(SVAMultiClockUnsupported, "properties with more than one clock are unsupported");
+	engine.setSeverity(SVAMultiClockUnsupported, DiagnosticSeverity::Error);
+
+	engine.setMessage(SVARequiresClock, "property needs a single clock edge (add a clocking event or a default clocking)");
+	engine.setSeverity(SVARequiresClock, DiagnosticSeverity::Error);
+
+	engine.setMessage(SVANeverFails, "this property can't fail in finite time, so it doesn't check anything; use s_eventually or strong(...) if the sequence has to complete");
+	engine.setSeverity(SVANeverFails, DiagnosticSeverity::Warning);
+
+	engine.setMessage(SVALiveness, "this property has a part without a time limit (liveness), which is only checked in the 'live' mode of SBY");
+	engine.setSeverity(SVALiveness, DiagnosticSeverity::Warning);
+
+	engine.setMessage(SVANegatedWeakSequence, "negated sequence without an upper bound: only a match of the sequence is reported, use strong(...) to state this explicitly");
+	engine.setSeverity(SVANegatedWeakSequence, DiagnosticSeverity::Warning);
 
 	engine.setMessage(ErrorNonconstantArgument, "failed to evaluate system function with non-constant argument");
 	engine.setSeverity(ErrorNonconstantArgument, DiagnosticSeverity::Error);
