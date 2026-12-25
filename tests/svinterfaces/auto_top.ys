@@ -1,0 +1,15 @@
+# With deferred reading an interface was selected as top module, and the real top was removed with
+# its assertion
+read_verilog -sv -formal -defer <<EOT
+interface intf; logic foo; logic [1:0] bar; modport mp (input foo, bar); endinterface
+module top(input logic clk, intf.mp i);
+	always @* assert (!(i.foo && i.bar == 2));
+endmodule
+EOT
+hierarchy -auto-top
+select -assert-mod-count 1 =A:top
+select -assert-count 1 top/t:$check
+proc
+chformal -lower
+delete top/t:intf
+sat -falsify -prove-asserts top

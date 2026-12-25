@@ -1114,6 +1114,9 @@ struct HierarchyPass : public Pass {
 			log_header(design, "Finding top of design hierarchy..\n");
 			dict<Module*, int> db;
 			for (Module *mod : design->selected_modules()) {
+				// An interface is a module for Yosys, but never the top
+				if (mod->attributes.get_bool(ID::is_interface))
+					continue;
 				int score = find_top_mod_score(design, mod, db);
 				log("root of %3d design levels: %-20s\n", score, mod);
 				if (!top_mod || score > db[top_mod])
