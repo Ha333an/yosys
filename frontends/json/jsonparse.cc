@@ -301,8 +301,34 @@ void json_parse_attributes(RTLIL::Design *design, AttrTarget target, JsonNode *n
 	}
 }
 
+// Automatic names end with "$" and a number. The names which are created later
+// must not be the same, so the counter has to be above these numbers.
+static void json_ensure_autoidx(Design *design, JsonNode *node)
+{
+	for (auto section : {"cells", "netnames", "memories"})
+	{
+		auto it = node->data_dict.find(section);
+		if (it == node->data_dict.end() || it->second->type != 'D')
+			continue;
+
+		for (auto &name : it->second->data_dict_keys)
+		{
+			if (name.empty() || name[0] != '$')
+				continue;
+
+			size_t pos = name.find_last_not_of("0123456789");
+			size_t len = name.size() - pos - 1;
+			// Yosys does not create numbers with more digits
+			if (name[pos] == '$' && len >= 1 && len <= 9)
+				design->twines().ensure_autoidx(atoi(name.c_str() + pos + 1) + 1);
+		}
+	}
+}
+
 void json_import(Design *design, string &modname, JsonNode *node)
 {
+	json_ensure_autoidx(design, node);
+
 	log("Importing module %s from JSON tree.\n", modname);
 
 	Module *module = new RTLIL::Module(design);

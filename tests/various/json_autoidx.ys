@@ -1,0 +1,30 @@
+# The names which are created after read_json must not be in the file already
+!mkdir -p temp
+read_json <<EOT
+{
+  "modules": {
+    "top": {
+      "ports": {
+        "a": { "direction": "input", "bits": [ 2 ] },
+        "y": { "direction": "output", "bits": [ 3 ] }
+      },
+      "cells": {
+        "$auto$file.cc:1:func$4321": {
+          "type": "$_NOT_", "port_directions": { "A": "input", "Y": "output" },
+          "connections": { "A": [ 2 ], "Y": [ 4 ] }
+        },
+        "$_NOT_$99999999999": {
+          "type": "$_NOT_", "port_directions": { "A": "input", "Y": "output" },
+          "connections": { "A": [ 4 ], "Y": [ 3 ] }
+        }
+      },
+      "netnames": {
+        "$auto$file.cc:1:func$5432": { "hide_name": 1, "bits": [ 4 ] },
+        "public$7654": { "hide_name": 0, "bits": [ 4 ] }
+      }
+    }
+  }
+}
+EOT
+write_rtlil temp/json_autoidx.il
+!grep -q '^autoidx 5433$' temp/json_autoidx.il
