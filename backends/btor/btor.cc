@@ -304,6 +304,25 @@ struct BtorWorker
 
 		btorf("%d read %d %d %d\n", rd_nid, data_sid, mem_read_nid.at(mem), ra_nid);
 
+		// A word outside of the memory has an undefined value: any value is
+		// possible, like after memory_map.
+		int abits = std::max(1, ceil_log2(mem->size));
+		if (mem->size < (1 << abits)) {
+			int bool_sid = get_bv_sid(1);
+			int size_nid = get_sig_nid(Const(mem->size, abits));
+
+			int valid_nid = next_nid++;
+			btorf("%d ult %d %d %d\n", valid_nid, bool_sid, ra_nid, size_nid);
+
+			int undef_nid = next_nid++;
+			btorf("%d input %d\n", undef_nid, data_sid);
+			ywmap_input(SigSpec());
+
+			int ite_nid = next_nid++;
+			btorf("%d ite %d %d %d %d\n", ite_nid, data_sid, valid_nid, rd_nid, undef_nid);
+			rd_nid = ite_nid;
+		}
+
 		add_nid_sig(rd_nid, port.data);
 		recursive_read_ports.erase(key);
 	}

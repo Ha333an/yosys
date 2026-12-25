@@ -591,14 +591,22 @@ struct Smt2Worker
 				get_id(module), i, get_id(mem->memid), get_id(module), abits, addr, log_signal(addr_sig)));
 
 		addr = stringf("(|%s_m:R%dA %s| state)", get_id(module), i, get_id(mem->memid));
-		std::string read_expr;
+		std::string read_expr, undef_expr;
+
+		// A word outside of the memory has an undefined value: any value is
+		// possible, like after memory_map.
+		if (mem->size < (1 << abits)) {
+			std::string undef = stringf("%s#%d", get_id(module), idcounter++);
+			makebits(undef, mem->width, stringf("undefined data of %s", log_signal(port.data)));
+			if (forallmode)
+				ex_input_eq.push_back(stringf("  (= (|%s| state) (|%s| other_state))", undef, undef));
+			undef_expr = stringf("(|%s| state)", undef);
+		} else
+			undef_expr = stringf("#b%s", Const(0, mem->width).as_string());
 
 		if (statebv)
 		{
-			read_expr = "#b";
-			for (int k = 0; k < mem->width; k++)
-				read_expr += "0";
-
+			read_expr = undef_expr;
 			for (int k = 0; k < mem->size; k++)
 				read_expr = stringf("(ite (= %s #b%s) ((_ extract %d %d) (|%s| state))\n  %s)",
 						addr, Const(k+mem->start_offset, abits).as_string(),
@@ -611,9 +619,9 @@ struct Smt2Worker
 			read_expr = stringf("(select (|%s| state) %s)", memstate, addr);
 
 			if (mem->size < (1 << abits))
-				read_expr = stringf("(ite (bvult (bvsub %s #b%s) #b%s) %s #b%s)", addr,
+				read_expr = stringf("(ite (bvult (bvsub %s #b%s) #b%s) %s %s)", addr,
 						Const(mem->start_offset, abits).as_string(), Const(mem->size, abits).as_string(),
-						read_expr, Const(0, mem->width).as_string());
+						read_expr, undef_expr);
 
 			read_expr = " " + read_expr;
 		}
@@ -1416,14 +1424,22 @@ struct Smt2Worker
 
 					if (gen_init_constr)
 					{
+						string mem_init;
 						if (statebv)
-							init_list.push_back(stringf("(= (bvand ((_ extract %d %d) (|%s#%d#0| state)) #b%s) #b%s) ; %s[%d]",
+							mem_init = stringf("(= (bvand ((_ extract %d %d) (|%s#%d#0| state)) #b%s) #b%s) ; %s[%d]",
 									mem->width*(i+1)-1, mem->width*i, get_id(module), arrayid,
-									initmask.as_string(), initword.as_string(), get_id(mem->memid), i + mem->start_offset));
+									initmask.as_string(), initword.as_string(), get_id(mem->memid), i + mem->start_offset);
 						else
-							init_list.push_back(stringf("(= (bvand (select (|%s#%d#0| state) #b%s) #b%s) #b%s) ; %s[%d]",
+							mem_init = stringf("(= (bvand (select (|%s#%d#0| state) #b%s) #b%s) #b%s) ; %s[%d]",
 									get_id(module), arrayid, Const(i + mem->start_offset, abits).as_string(),
-									initmask.as_string(), initword.as_string(), get_id(mem->memid), i + mem->start_offset));
+									initmask.as_string(), initword.as_string(), get_id(mem->memid), i + mem->start_offset);
+
+						// The content of a ROM is the same in all states.  This is
+						// needed for induction, which doesn't start at the initial state.
+						if (mem->wr_ports.empty())
+							hier.push_back(stringf("  %s\n", mem_init));
+						else
+							init_list.push_back(mem_init);
 					}
 				}
 			}

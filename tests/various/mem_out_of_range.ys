@@ -1,0 +1,21 @@
+# A read outside of a memory has an undefined value, not always 0 or always the
+# same value: one free value for each read port of "m", and none for "n".
+read_verilog -formal <<EOT
+module top(input clk, we, input [2:0] wa, wd, ra, rb, output [2:0] o, p, q);
+  reg [2:0] m [0:5];
+  reg [2:0] n [0:7];
+  always @(posedge clk) if (we) begin m[wa] <= wd; n[wa] <= wd; end
+  assign o = m[ra];
+  assign p = m[rb];
+  assign q = n[ra];
+endmodule
+EOT
+prep -top top
+async2sync
+write_smt2 -wires mem_out_of_range.smt2
+exec -expect-return 0 -expect-stdout ^2$ -- grep -c "declare-fun.*undefined data of" mem_out_of_range.smt2
+write_smt2 -stbv -wires mem_out_of_range.smt2
+exec -expect-return 0 -expect-stdout ^2$ -- grep -c "define-fun.*undefined data of" mem_out_of_range.smt2
+write_btor mem_out_of_range.btor
+exec -expect-return 0 -expect-stdout ^2$ -- grep -c " ult " mem_out_of_range.btor
+exec -expect-return 0 -- rm mem_out_of_range.smt2 mem_out_of_range.btor
