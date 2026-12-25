@@ -133,6 +133,7 @@ DiagCode SVARequiresClock(DiagSubsystem::Netlist, 1202);
 DiagCode SVANeverFails(DiagSubsystem::Netlist, 1203);
 DiagCode SVALiveness(DiagSubsystem::Netlist, 1204);
 DiagCode SVANegatedWeakSequence(DiagSubsystem::Netlist, 1205);
+DiagCode IsUnknownAlwaysFalse(DiagSubsystem::Netlist, 1207);
 DiagCode SVANeverCovered(DiagSubsystem::Netlist, 1206);
 DiagCode ErrorNonconstantArgument(DiagSubsystem::Netlist, 1078);
 DiagCode ReadmemFileNotFound(DiagSubsystem::Netlist, 1079);
@@ -390,6 +391,9 @@ void setup_messages(slang::DiagnosticEngine &engine)
 
 	engine.setMessage(SVANeverCovered, "no finite trace can show that this property holds, so the cover statement is never reached");
 	engine.setSeverity(SVANeverCovered, DiagnosticSeverity::Warning);
+
+	engine.setMessage(IsUnknownAlwaysFalse, "$isunknown is always false here, as undefined values are not modeled");
+	engine.setSeverity(IsUnknownAlwaysFalse, DiagnosticSeverity::Warning);
 
 	engine.setMessage(SVALiveness, "this property has a part without a time limit (liveness), which is only checked in the 'live' mode of SBY");
 	engine.setSeverity(SVALiveness, DiagnosticSeverity::Warning);

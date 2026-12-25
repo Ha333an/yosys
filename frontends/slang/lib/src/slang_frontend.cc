@@ -848,19 +848,54 @@ static bool require_single_clock_context(EvalContext &eval, const ast::CallExpre
 	return true;
 }
 
-static ir::Value delay_by_one_cycle(EvalContext &eval, ir::Value value, std::string_view name_hint)
+// Clock of $past and the other sampled value functions
+struct SampleClock {
+	ir::Net signal;
+	bool edge_polarity;
+	ir::Net enable;
+};
+
+// Find out the clock from the clocking event argument if there is one (it can
+// be null or empty), or from the context. Returns nothing (having already
+// emitted a diagnostic) if that is not possible.
+static std::optional<SampleClock> get_sample_clock(EvalContext &eval, const ast::CallExpression &call,
+		const ast::Expression *clocking_arg)
 {
 	NetlistContext &netlist = eval.netlist;
-	ProceduralContext *procedural = eval.procedural;
-	auto &trigger = procedural->timing.triggers[0];
 
+	if (clocking_arg && clocking_arg->kind != ast::ExpressionKind::EmptyArgument) {
+		const ast::SignalEventControl *event = nullptr;
+		if (clocking_arg->kind == ast::ExpressionKind::ClockingEvent)
+			event = clocking_arg->as<ast::ClockingEventExpression>().timingControl
+							.as_if<ast::SignalEventControl>();
+		if (!event || (event->edge != ast::EdgeKind::PosEdge && event->edge != ast::EdgeKind::NegEdge)) {
+			netlist.add_diag(diag::SVAClockingRequiresEdge, clocking_arg->sourceRange);
+			return {};
+		}
+		ir::Net enable = Trit::S1;
+		if (event->iffCondition)
+			enable = netlist.ReduceBool(netlist.eval(*event->iffCondition));
+		return SampleClock{netlist.eval(event->expr).as_net(),
+				event->edge == ast::EdgeKind::PosEdge, enable};
+	}
+
+	if (!require_single_clock_context(eval, call))
+		return {};
+	auto &timing = eval.procedural->timing;
+	return SampleClock{timing.triggers[0].signal, timing.triggers[0].edge_polarity,
+			timing.background_enable};
+}
+
+static ir::Value delay_by_one_cycle(NetlistContext &netlist, const SampleClock &clock,
+		ir::Value value, std::string_view name_hint)
+{
 	ir::Value delayed = netlist.add_placeholder_signal(value.size(), name_hint);
 	netlist.add_dffe(netlist.backend->new_id("past"),
-		trigger.signal,
-		procedural->timing.background_enable,
+		clock.signal,
+		clock.enable,
 		value,
 		delayed,
-		trigger.edge_polarity,
+		clock.edge_polarity,
 		true);
 	return delayed;
 }
@@ -871,18 +906,25 @@ ir::Value handle_past(EvalContext &eval, const ast::CallExpression &call)
 
 	// $past(expr) - returns the value of expr from the previous clock cycle
 	// $past(expr, num_cycles) - returns the value from num_cycles ago
-	// Note: Full signature is $past(expr, num_ticks, gating_expr, clocking_event) but we only support first 2 args
-	if (call.arguments().size() > 2) {
-		netlist.add_diag(diag::PastGatingClockingUnsupported, call.sourceRange);
+	// $past(expr, num_cycles, gating_expr, clocking_event) - only counts the
+	// cycles in which gating_expr holds
+	auto get_arg = [&](size_t i) -> const ast::Expression * {
+		if (call.arguments().size() <= i ||
+				call.arguments()[i]->kind == ast::ExpressionKind::EmptyArgument)
+			return nullptr;
+		return call.arguments()[i];
+	};
+
+	auto clock = get_sample_clock(eval, call, get_arg(3));
+	if (!clock)
 		return ir::Net(Trit::Sx).repeat(call.type->getBitstreamWidth());
-	}
-	if (!require_single_clock_context(eval, call))
-		return ir::Net(Trit::Sx).repeat(call.type->getBitstreamWidth());
+	if (auto gating = get_arg(2))
+		clock->enable = netlist.LogicAnd(clock->enable, netlist.ReduceBool(eval(*gating)));
 
 	// Check num_cycles if specified (2nd argument)
 	int num_cycles = 1;
-	if (call.arguments().size() >= 2) {
-		auto cycles_result = call.arguments()[1]->eval(eval.const_);
+	if (auto cycles = get_arg(1)) {
+		auto cycles_result = cycles->eval(eval.const_);
 		ast_invariant(call, cycles_result.isInteger());
 		auto cycles_int = cycles_result.integer().as<int>();
 		num_cycles = cycles_int.value();
@@ -894,7 +936,7 @@ ir::Value handle_past(EvalContext &eval, const ast::CallExpression &call)
 	// Create a chain of DFFs for num_cycles delay
 	ir::Value prev_val = current_val;
 	for (int i = 0; i < num_cycles; i++)
-		prev_val = delay_by_one_cycle(eval, prev_val, "$past");
+		prev_val = delay_by_one_cycle(netlist, *clock, prev_val, "$past");
 
 	return prev_val;
 }
@@ -906,17 +948,13 @@ ir::Value handle_sampled_value_func(EvalContext &eval, const ast::CallExpression
 {
 	NetlistContext &netlist = eval.netlist;
 
-	// We don't support the optional clocking_event (2nd) argument
-	if (call.arguments().size() > 1) {
-		netlist.add_diag(diag::PastGatingClockingUnsupported, call.sourceRange) << call.getSubroutineName();
-		return ir::Net(Trit::Sx).repeat(call.type->getBitstreamWidth());
-	}
-	if (!require_single_clock_context(eval, call))
+	auto clock = get_sample_clock(eval, call, call.arguments().size() > 1 ? call.arguments()[1] : nullptr);
+	if (!clock)
 		return ir::Net(Trit::Sx).repeat(call.type->getBitstreamWidth());
 
 	auto arg = call.arguments()[0];
 	ir::Value current_val = eval(*arg);
-	ir::Value past_val = delay_by_one_cycle(eval, current_val, "$past");
+	ir::Value past_val = delay_by_one_cycle(netlist, *clock, current_val, "$past");
 
 	switch (kind) {
 	case SampledValueFunc::Stable:
@@ -1690,6 +1728,19 @@ ir::Value EvalContext::operator()(ast::Expression const &expr)
 					ret = handle_sampled_value_func(*this, call, SampledValueFunc::Stable);
 				} else if (name == "$changed") {
 					ret = handle_sampled_value_func(*this, call, SampledValueFunc::Changed);
+				} else if (name == "$sampled" && in_sva_expression) {
+					// All values are sampled ones in concurrent assertions
+					ast_invariant(expr, call.arguments().size() == 1);
+					ret = (*this)(*call.arguments()[0]);
+				} else if (name == "$isunknown" && in_sva_expression) {
+					// Formal tools only know the values 0 and 1
+					netlist.add_diag(diag::IsUnknownAlwaysFalse, expr.sourceRange);
+					ret = ir::Net(Trit::S0).repeat(call.type->getBitstreamWidth());
+#ifndef SLANG_NO_YOSYS
+				} else if (name == "triggered" && in_sva_expression && call.arguments().size() == 1 &&
+						call.arguments()[0]->kind == ast::ExpressionKind::AssertionInstance) {
+					ret = sva_sequence_triggered(*this, call);
+#endif
 				} else if (name == "$signed" || name == "$unsigned") {
 					require(expr, call.arguments().size() == 1);
 					ret = (*this)(*call.arguments()[0]);
@@ -2946,6 +2997,10 @@ public:
 	}
 
 	void handle(const ast::ClockingBlockSymbol& symbol) {
+		// Without any signals, the clocking block is only of interest as the
+		// clock of assertions
+		if (symbol.membersOfType<ast::ClockVarSymbol>().empty())
+			return;
 		if (!netlist.settings.ignore_timing.value_or(false))
 			netlist.add_diag(diag::GenericTimingUnsyn, symbol.location);
 	}
@@ -3402,11 +3457,9 @@ public:
 #endif
 	}
 
-	void handle(const ast::PropertySymbol &sym) {
-		if (!netlist.settings.ignore_assertions.value_or(false)) {
-			netlist.add_diag(diag::SVAUnsupported, sym.location);
-		}
-	}
+	// Properties and sequences are expanded where they are used
+	void handle(const ast::PropertySymbol &) {}
+	void handle(const ast::SequenceSymbol &) {}
 
 	void handle(const ast::Symbol &sym)
 	{

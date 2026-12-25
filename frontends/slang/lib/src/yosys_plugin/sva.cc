@@ -311,6 +311,15 @@ public:
 		throw SvaAbort{};
 	}
 
+	const ast::AssertionExpr &instance_body(const ast::AssertionInstanceExpression &instance)
+	{
+		if (instance.isRecursiveProperty)
+			unsupported("recursive property");
+		if (!PropertyParts::is_plain(instance))
+			unsupported("local variables of sequences and properties");
+		return instance.body;
+	}
+
 	[[noreturn]] void unsupported(const char *what)
 	{
 		netlist.add_diag(diag::SVAFeatureUnsupported, range) << std::string_view(what);
@@ -409,15 +418,6 @@ private:
 		if (next_tick)
 			seq = engine.seq_concat(seq, engine.seq_condition(SvaEngine::True));
 		return seq;
-	}
-
-	const ast::AssertionExpr &instance_body(const ast::AssertionInstanceExpression &instance)
-	{
-		if (instance.isRecursiveProperty)
-			unsupported("recursive property");
-		if (!PropertyParts::is_plain(instance))
-			unsupported("local variables of sequences and properties");
-		return instance.body;
 	}
 
 	Prop unary(const ast::UnaryAssertionExpr &expr)
@@ -615,7 +615,7 @@ public:
 		for (auto net : next)
 			next_value.append(net);
 		add_registers(token, next_value);
-		ret.push_back(finish_liveness(alive, alive));
+		ret.push_back(finish_liveness(alive, netlist.ReduceBool(next_value)));
 		return ret;
 	}
 
@@ -824,6 +824,35 @@ static void process_property(const ast::ConcurrentAssertionStatement &statement,
 	} catch (const SvaAbort &) {
 		// The diagnostic was emitted already
 	}
+}
+
+// Value of `seq.triggered`: there is a match of the sequence which ends in
+// this tick, no matter when it started
+ir::Value sva_sequence_triggered(EvalContext &eval, const ast::CallExpression &call)
+{
+	auto &netlist = eval.netlist;
+	auto procedural = eval.procedural;
+
+	if (!procedural || procedural->timing.kind != ProcessTiming::EdgeTriggered ||
+			procedural->timing.triggers.size() != 1 || !procedural->timing_matches_process) {
+		netlist.add_diag(diag::SVARequiresClock, call.sourceRange);
+		return ir::Net(Trit::S0);
+	}
+
+	PropertyTranslator translator(*procedural, call.sourceRange, false);
+	auto &engine = translator.engine;
+	try {
+		auto &instance = call.arguments()[0]->as<ast::AssertionInstanceExpression>();
+		Seq seq = translator.sequence(translator.instance_body(instance));
+		auto machine = engine.compile(engine.prop_forall(seq, SvaEngine::False), true);
+		MachineBuilder builder(translator, machine, *procedural, Trit::S1, Trit::S0);
+		return builder.fail;
+	} catch (const SvaEngine::Unsupported &error) {
+		netlist.add_diag(diag::SVAFeatureUnsupported, call.sourceRange) << std::string_view(error.what());
+	} catch (const SvaAbort &) {
+		// The diagnostic was emitted already
+	}
+	return ir::Net(Trit::S0);
 }
 
 static const ast::Expression *find_default_disable(NetlistContext &netlist, const ast::Scope *scope)

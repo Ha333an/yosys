@@ -54,6 +54,7 @@ namespace slang {
 		class AssertionExpr;
 		class Compilation;
 		class ConcurrentAssertionStatement;
+		class CallExpression;
 		class Symbol;
 		class Expression;
 		class SubroutineSymbol;
@@ -1242,6 +1243,8 @@ void process_freestanding_sva_property(NetlistContext &netlist,
 									   const ast::ConcurrentAssertionStatement &statement,
 						  			   const ast::StatementBlockSymbol *block,
 									   const ast::Scope *scope);
+
+ir::Value sva_sequence_triggered(EvalContext &eval, const ast::CallExpression &call);
 
 // slang_frontend.cc
 struct HierarchyQueue {

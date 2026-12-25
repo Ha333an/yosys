@@ -140,8 +140,7 @@ SvaEngine::Prop SvaEngine::make_next(Prop p)
 
 SvaEngine::Prop SvaEngine::prop_exists(Seq s, Prop p, bool strong)
 {
-	if (s == never || p == False)
-		// If `p` is false then even an incomplete match can't succeed
+	if (s == never)
 		return False;
 	if (seqs[s].bounded())
 		strong = true;
@@ -150,7 +149,7 @@ SvaEngine::Prop SvaEngine::prop_exists(Seq s, Prop p, bool strong)
 
 SvaEngine::Prop SvaEngine::prop_forall(Seq s, Prop p)
 {
-	if (s == never || p == True)
+	if (s == never)
 		return True;
 	return add_prop({.kind = Kind::Forall, .a = s, .b = p});
 }
@@ -234,8 +233,8 @@ SvaEngine::Seq SvaEngine::seq_condition(Prop condition)
 {
 	if (!is_condition(condition))
 		throw std::logic_error("condition expected");
-	if (condition == False)
-		return never;
+	// `False` isn't the same as `never`: the attempt has to fail at the tick of
+	// the condition, as it could be aborted before
 	return add_seq({.kind = SeqKind::Condition, .a = condition, .min_length = 1, .max_length = 1});
 }
 
