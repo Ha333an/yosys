@@ -1,3 +1,34 @@
+> [!NOTE]
+> **This is a personal fork of [Yosys](https://github.com/YosysHQ/yosys), not an official YosysHQ version.**
+> It contains extra fixes, mainly for formal verification. YosysHQ does not maintain or support it.
+> Please report problems with this version here, and not to YosysHQ, unless they also occur in the official version.
+
+What is different in the branch `sva`
+-------------------------------------
+
+Based on the official version of 2026-12-22 (9e486d9dc).
+
+- **SystemVerilog assertions with `read_slang`:** sequences and properties, local variables, clocking blocks,
+  more than one clock, strong and weak operators. A warning is given for assertions that are removed by `SYNTHESIS`.
+- **`cutpoint`:** a cut register no longer keeps its initial value, which could hide a failing assertion.
+- **Memories in the formal back-ends (`smt2`, `btor`):** memories that do not start at address 0, reads outside of the
+  memory, chained reads.
+- **Asynchronous resets:** `$past` and checks in processes with an asynchronous reset.
+- **Results of the solvers:** all assertions are listed in the info file of `write_btor`; fixes in `witness` and `smtbmc`.
+- **Other fixes:** `hierarchy` with interfaces, `mutate`, `read_json`.
+
+The files of [sv-elab](https://github.com/povik/sv-elab) (3f267e5) are included in `frontends/slang/lib` with changes,
+instead of the submodule.
+
+To get this version, then build it as described below:
+
+	$ git clone --recurse-submodules -b sva https://github.com/Ha333an/yosys.git
+
+The matching version of SBY is the branch `fixes` of https://github.com/Ha333an/sby.
+The licenses are the same as those of the official projects. The official README follows.
+
+---
+
 yosys – Yosys Open SYnthesis Suite
 ===================================
 
