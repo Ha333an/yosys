@@ -189,6 +189,15 @@ struct DspFfIndex
 				continue;
 			if (pm.port(ff, ID::D).extract(offset, GetSize(argD)) != argD)
 				continue;
+			// The other bits of the register must not store bits of argD as well,
+			// since only the registered value is available later
+			SigSpec other = pm.port(ff, ID::D);
+			other.remove(offset, GetSize(argD));
+			if (!other.extract(argD).empty())
+				continue;
+			// Check that reset value, if present, is fully 0.
+			if (ff->type.in(ID($sdff), ID($sdffe)) && !pm.param(ff, ID::SRST_VALUE).extract(offset, GetSize(argD)).is_fully_zero())
+				continue;
 			if (clock != SigBit() && pm.port(ff, ID::CLK)[0] != clock)
 				continue;
 			SigSpec D = pm.port(ff, ID::D);

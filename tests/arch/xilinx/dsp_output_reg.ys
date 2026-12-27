@@ -1,0 +1,38 @@
+# The second register stores the sign bit of the first one twice
+read_verilog <<EOT
+module top(input clk, clear, ce, input signed [3:0] a, input signed [2:0] b, output signed [15:0] y);
+	wire signed [5:0] wide_a = {a, 2'd0};
+	wire signed [8:0] wide_b = {b, 6'd36};
+	reg signed [8:0] stored_b = 0;
+	reg signed [15:0] product = 0;
+	reg signed [15:0] result = 0;
+	always @(posedge clk) begin
+		stored_b <= wide_b;
+		if (clear)
+			product <= 0;
+		else if (ce)
+			product <= wide_a * stored_b;
+		result <= product;
+	end
+	assign y = result;
+endmodule
+EOT
+hierarchy -top top
+proc
+equiv_opt -assert -async2sync -map +/xilinx/cells_sim.v synth_xilinx -noiopad
+
+# A reset to another value than zero is not possible in the DSP
+design -reset
+read_verilog <<EOT
+module top(input clk, clear, input signed [3:0] a, b, output reg signed [7:0] y);
+	initial y = 0;
+	always @(posedge clk)
+		if (clear)
+			y <= 8'd5;
+		else
+			y <= a * b;
+endmodule
+EOT
+hierarchy -top top
+proc
+equiv_opt -assert -async2sync -map +/xilinx/cells_sim.v synth_xilinx -noiopad
