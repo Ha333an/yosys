@@ -555,8 +555,13 @@ struct SetundefPass : public Pass {
 			}
 
 			for (auto cell : module->selected_cells())
-				if (should_rewrite_cell(cell))
+				if (should_rewrite_cell(cell)) {
+					// The enable of an async read port has no function, but only 1 is valid
+					if (cell->type == ID($memrd) && !cell->getParam(ID::CLK_ENABLE).as_bool() &&
+							cell->getPort(ID::EN).is_fully_undef())
+						cell->setPort(ID::EN, State::S1);
 					cell->rewrite_sigspecs(worker);
+				}
 			for (auto proc : module->selected_processes())
 				proc->rewrite_sigspecs(worker);
 			for (auto &it : module->connections_) {

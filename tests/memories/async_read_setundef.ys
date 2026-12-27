@@ -1,0 +1,17 @@
+# The enable of an asynchronous read port has no function and is undefined after proc
+read_verilog <<EOT
+module top(input clk, we, input [2:0] wa, ra, input [3:0] d, output [3:0] q);
+	reg [3:0] mem [0:7];
+	always @(posedge clk) if (we) mem[wa] <= d;
+	assign q = mem[ra];
+endmodule
+EOT
+proc
+opt_clean
+copy top gate
+setundef -zero gate
+memory_map
+opt_clean
+setundef -zero -init
+miter -equiv -make_outputs -flatten top gate miter
+sat -verify -seq 4 -prove trigger 0 miter
