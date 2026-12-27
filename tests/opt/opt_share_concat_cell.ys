@@ -1,0 +1,71 @@
+# $concat cells are only wires, they are not shared
+read_rtlil <<EOT
+module \top
+  wire width 2 input 1 \a
+  wire width 1 input 2 \b
+  wire width 3 input 3 \c
+  wire input 4 \s
+  wire width 4 output 5 \y
+  wire width 4 \ab
+  wire width 4 \cb
+  cell $concat \join0
+    parameter \A_WIDTH 2
+    parameter \B_WIDTH 2
+    connect \A \a
+    connect \B 2'10
+    connect \Y \ab
+  end
+  cell $concat \join1
+    parameter \A_WIDTH 2
+    parameter \B_WIDTH 2
+    connect \A \c [2:1]
+    connect \B 2'10
+    connect \Y \cb
+  end
+  cell $mux \choose
+    parameter \WIDTH 4
+    connect \A \ab
+    connect \B \cb
+    connect \S \s
+    connect \Y \y
+  end
+end
+EOT
+equiv_opt -assert opt_share
+design -load postopt
+select -assert-count 2 t:$concat
+
+design -reset
+read_rtlil <<EOT
+module \top
+  wire width 2 input 1 \a
+  wire width 3 input 2 \c
+  wire input 3 \s
+  wire width 5 output 4 \y
+  wire width 4 \ab
+  wire width 5 \cb
+  cell $concat \join0
+    parameter \A_WIDTH 2
+    parameter \B_WIDTH 2
+    connect \A \a
+    connect \B 2'10
+    connect \Y \ab
+  end
+  cell $concat \join1
+    parameter \A_WIDTH 3
+    parameter \B_WIDTH 2
+    connect \A \c
+    connect \B 2'10
+    connect \Y \cb
+  end
+  cell $mux \choose
+    parameter \WIDTH 4
+    connect \A \ab
+    connect \B \cb [3:0]
+    connect \S \s
+    connect \Y \y [3:0]
+  end
+  connect \y [4] \s
+end
+EOT
+equiv_opt -assert opt_share
