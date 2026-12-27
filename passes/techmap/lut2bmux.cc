@@ -46,7 +46,8 @@ struct Lut2BmuxPass : public Pass {
 			if (cell->type == ID($lut)) {
 				cell->type = ID($bmux);
 				cell->setPort(ID::S, cell->getPort(ID::A));
-				cell->setPort(ID::A, cell->getParam(ID::LUT));
+				// The parameter can be wider or shorter than the table
+				cell->setPort(ID::A, cell->getParam(ID::LUT).extract(0, 1 << GetSize(cell->getPort(ID::S))));
 				cell->unsetParam(ID::LUT);
 				cell->fixup_parameters();
 				log("Converted %s.%s to BMUX cell.\n", module, cell);

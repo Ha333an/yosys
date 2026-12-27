@@ -1,0 +1,115 @@
+# The LUT parameter can have more or fewer bits than the table of the cell
+read_verilog -icells lut_table_size.v
+chparam -set T2 32'hffff_fff9 -set N2 16 -set T3 32'hffff_ffb6 -set N3 32 lut_table_size
+hierarchy -top lut_table_size
+proc
+rename -top top
+opt_clean
+design -save wide
+
+design -reset
+read_verilog -icells lut_table_size.v
+chparam -set T2 1 -set N2 2 -set T3 32'h16 -set N3 5 lut_table_size
+hierarchy -top lut_table_size
+proc
+rename -top top
+opt_clean
+design -save short
+
+design -load wide
+lut2mux
+design -stash gate
+design -copy-from wide -as gold top
+design -copy-from gate -as gate top
+simplemap t:$lut
+miter -equiv -make_outputs -flatten gold gate miter
+sat -verify -seq 5 -prove trigger 0 -prove-skip 3 miter
+
+design -load wide
+lut2mux -word
+design -stash gate
+design -copy-from wide -as gold top
+design -copy-from gate -as gate top
+simplemap t:$lut
+miter -equiv -make_outputs -flatten gold gate miter
+sat -verify -seq 5 -prove trigger 0 -prove-skip 3 miter
+
+design -load wide
+lut2bmux
+design -stash gate
+design -copy-from wide -as gold top
+design -copy-from gate -as gate top
+simplemap t:$lut
+miter -equiv -make_outputs -flatten gold gate miter
+sat -verify -seq 5 -prove trigger 0 -prove-skip 3 miter
+
+design -load wide
+opt_ffinv
+design -stash gate
+design -copy-from wide -as gold top
+design -copy-from gate -as gate top
+simplemap t:$lut
+miter -equiv -make_outputs -flatten gold gate miter
+sat -verify -seq 5 -prove trigger 0 -prove-skip 3 miter
+
+design -load wide
+simplemap t:$dff
+! mkdir -p temp
+write_blif temp/lut_table_size.blif
+design -reset
+read_blif -wideports temp/lut_table_size.blif
+design -stash gate
+design -copy-from wide -as gold top
+design -copy-from gate -as gate top
+simplemap t:$lut
+miter -equiv -make_outputs -flatten gold gate miter
+sat -verify -seq 5 -prove trigger 0 -prove-skip 3 miter
+
+design -load short
+lut2mux
+design -stash gate
+design -copy-from short -as gold top
+design -copy-from gate -as gate top
+simplemap t:$lut
+miter -equiv -make_outputs -flatten gold gate miter
+sat -verify -seq 5 -prove trigger 0 -prove-skip 3 miter
+
+design -load short
+lut2mux -word
+design -stash gate
+design -copy-from short -as gold top
+design -copy-from gate -as gate top
+simplemap t:$lut
+miter -equiv -make_outputs -flatten gold gate miter
+sat -verify -seq 5 -prove trigger 0 -prove-skip 3 miter
+
+design -load short
+lut2bmux
+design -stash gate
+design -copy-from short -as gold top
+design -copy-from gate -as gate top
+simplemap t:$lut
+miter -equiv -make_outputs -flatten gold gate miter
+sat -verify -seq 5 -prove trigger 0 -prove-skip 3 miter
+
+design -load short
+opt_ffinv
+design -stash gate
+design -copy-from short -as gold top
+design -copy-from gate -as gate top
+simplemap t:$lut
+miter -equiv -make_outputs -flatten gold gate miter
+sat -verify -seq 5 -prove trigger 0 -prove-skip 3 miter
+
+design -load short
+simplemap t:$dff
+! mkdir -p temp
+write_blif temp/lut_table_size.blif
+design -reset
+read_blif -wideports temp/lut_table_size.blif
+design -stash gate
+design -copy-from short -as gold top
+design -copy-from gate -as gate top
+simplemap t:$lut
+miter -equiv -make_outputs -flatten gold gate miter
+sat -verify -seq 5 -prove trigger 0 -prove-skip 3 miter

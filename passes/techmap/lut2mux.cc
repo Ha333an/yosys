@@ -27,7 +27,8 @@ int lut2mux(Cell *cell, bool word_mode)
 {
 	SigSpec sig_a = cell->getPort(ID::A);
 	SigSpec sig_y = cell->getPort(ID::Y);
-	Const lut = cell->getParam(ID::LUT);
+	// The parameter can be wider or shorter than the table
+	Const lut = cell->getParam(ID::LUT).extract(0, 1 << GetSize(sig_a));
 	int count = 1;
 
 	if (GetSize(sig_a) == 1)

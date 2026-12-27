@@ -419,7 +419,8 @@ struct BlifDumper
 				log_assert(output.size() == 1);
 				f << stringf(" %s", str(output));
 				f << stringf("\n");
-				RTLIL::SigSpec mask = cell->parameters.at(ID::LUT);
+				// The parameter can be wider or shorter than the table
+				RTLIL::Const mask = cell->parameters.at(ID::LUT).extract(0, 1 << width);
 				for (int i = 0; i < (1 << width); i++)
 					if (mask[i] == State::S1) {
 						for (int j = width-1; j >= 0; j--) {

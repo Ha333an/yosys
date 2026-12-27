@@ -95,7 +95,7 @@ struct OptFfInvWorker
 						flip_mask |= 1 << i;
 					}
 				}
-				Const mask = lut->getParam(ID::LUT);
+				Const mask = lut->getParam(ID::LUT).extract(0, 1 << GetSize(sig_a));
 				Const::Builder new_mask_builder(1 << GetSize(sig_a));
 				for (int j = 0; j < (1 << GetSize(sig_a)); j++)
 					new_mask_builder.push_back(mask[j ^ flip_mask]);
@@ -177,7 +177,7 @@ struct OptFfInvWorker
 		module->remove(q_inv);
 
 		if (d_lut->type == ID($lut)) {
-			Const mask = d_lut->getParam(ID::LUT);
+			Const mask = d_lut->getParam(ID::LUT).extract(0, 1 << GetSize(d_lut->getPort(ID::A)));
 			Const::Builder new_mask_builder(GetSize(mask));
 			for (int i = 0; i < GetSize(mask); i++) {
 				if (mask[i] == State::S0)
