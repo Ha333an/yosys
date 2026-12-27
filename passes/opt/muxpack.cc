@@ -48,6 +48,18 @@ struct ExclusiveDatabase
 						continue;
 					std::swap(nonconst_sig, const_sig);
 				}
+				// An undefined bit never compares as equal
+				if (!const_sig.is_fully_def())
+					continue;
+				// The same value can be written with different widths
+				bool is_signed = cell->getParam(ID::A_SIGNED).as_bool() && cell->getParam(ID::B_SIGNED).as_bool();
+				SigSpec value = const_sig;
+				value.extend_u0(GetSize(nonconst_sig), is_signed);
+				SigSpec extended = value;
+				extended.extend_u0(GetSize(const_sig), is_signed);
+				if (GetSize(const_sig) > GetSize(nonconst_sig) && extended != const_sig)
+					continue;
+				const_sig = value;
 				y_port = y_sig[0];
 			}
 			else if (cell->type == ID($logic_not)) {
@@ -98,24 +110,46 @@ struct ExclusiveDatabase
 		}
 	}
 
-	bool query(const SigSpec &sig) const
-	{
-		SigSpec nonconst_sig;
-		pool<Const> const_values;
+	// A set of select signals that are never active at the same time
+	struct Exclusive {
+		SigSpec sig;
+		pool<Const> values;
+		// An inverted signal is active for all values that are not in this list
+		bool has_inverted = false;
+		pool<Const> inverted_values;
+	};
 
+	// Returns false if a signal is not known to be exclusive with the others.
+	// The set is not usable any more in this case.
+	bool add(Exclusive &excl, const SigSpec &sig, bool inverted) const
+	{
 		for (auto bit : sig) {
 			auto it = sig_cmp_prev.find(bit);
 			if (it == sig_cmp_prev.end())
 				return false;
 
-			if (nonconst_sig.empty())
-				nonconst_sig = it->second.first;
-			else if (nonconst_sig != it->second.first)
+			if (excl.sig.empty())
+				excl.sig = it->second.first;
+			else if (excl.sig != it->second.first)
 				return false;
 
-			for (auto value : it->second.second)
-				if (!const_values.insert(value).second)
+			if (inverted) {
+				if (excl.has_inverted)
 					return false;
+				excl.has_inverted = true;
+				excl.inverted_values = pool<Const>(it->second.second.begin(), it->second.second.end());
+				for (auto &value : excl.values)
+					if (!excl.inverted_values.count(value))
+						return false;
+				continue;
+			}
+
+			for (auto &value : it->second.second) {
+				if (!excl.values.insert(value).second)
+					return false;
+				if (excl.has_inverted && !excl.inverted_values.count(value))
+					return false;
+			}
 		}
 
 		return true;
@@ -236,14 +270,6 @@ struct MuxpackWorker
 			if (sigbit_with_non_chain_users.count(bit))
 				return true;
 
-		{
-			Cell *prev_cell = sig_chain_prev.at(a_sig);
-			log_assert(prev_cell);
-			SigSpec s_sig = sigmap(cell->getPort(ID::S));
-			s_sig.append(sigmap(prev_cell->getPort(ID::S)));
-			if (!excl_db.query(s_sig))
-				return true;
-		}
 		return false;
 	}
 
@@ -276,6 +302,32 @@ struct MuxpackWorker
 		return chain;
 	}
 
+	bool uses_a_port(Cell *prev_cell, Cell *cell)
+	{
+		return sigmap(prev_cell->getPort(ID::Y)) == sigmap(cell->getPort(ID::A));
+	}
+
+	// Split a chain into parts, each with select signals that are exclusive
+	vector<vector<Cell*>> split_chain(const vector<Cell*> &chain)
+	{
+		vector<vector<Cell*>> parts;
+		ExclusiveDatabase::Exclusive excl;
+		bool excl_ok = false;
+
+		for (int i = 0; i < GetSize(chain); i++) {
+			SigSpec s_sig = sigmap(chain[i]->getPort(ID::S));
+			if (excl_ok && excl_db.add(excl, s_sig, !uses_a_port(chain[i-1], chain[i]))) {
+				parts.back().push_back(chain[i]);
+				continue;
+			}
+			parts.push_back({chain[i]});
+			excl = ExclusiveDatabase::Exclusive();
+			excl_ok = excl_db.add(excl, s_sig, false);
+		}
+
+		return parts;
+	}
+
 	void process_chain(vector<Cell*> &chain)
 	{
 		if (GetSize(chain) < 2)
@@ -299,7 +351,7 @@ struct MuxpackWorker
 		for (int i = 1; i < cases; i++) {
 			Cell* prev_cell = chain[i-1];
 			Cell* cursor_cell = chain[i];
-			if (sigmap(prev_cell->getPort(ID::Y)) == sigmap(cursor_cell->getPort(ID::A))) {
+			if (uses_a_port(prev_cell, cursor_cell)) {
 				b_sig.append(cursor_cell->getPort(ID::B));
 				s_sig.append(cursor_cell->getPort(ID::S));
 			} else {
@@ -335,8 +387,8 @@ struct MuxpackWorker
 		find_chain_start_cells();
 
 		for (auto c : chain_start_cells) {
-			vector<Cell*> chain = create_chain(c);
-			process_chain(chain);
+			for (auto &chain : split_chain(create_chain(c)))
+				process_chain(chain);
 		}
 
 		cleanup();

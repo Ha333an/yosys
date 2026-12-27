@@ -1,0 +1,99 @@
+# The select signals of a new $pmux are exclusive
+read_verilog -icells <<EOT
+// chain through the B port: the second select is inverted
+module inverted(input [1:0] s, input [3:0] a, b, c, output [3:0] y);
+wire [3:0] t = s == 1 ? b : a;
+assign y = s == 0 ? t : c;
+endmodule
+
+// here the inverted select is exclusive with the first one
+module inverted_ok(input [1:0] s, input [3:0] a, b, c, output [3:0] y);
+wire [3:0] t = s == 1 ? b : a;
+wire e = s == 1, f = s == 0;
+wire g;
+\$reduce_or #(.A_SIGNED(0), .A_WIDTH(2), .Y_WIDTH(1)) r (.A({e, f}), .Y(g));
+assign y = g ? t : c;
+endmodule
+
+// the first and the last select are the same
+module distance(input [1:0] s, input [3:0] a, b, c, d, output [3:0] y);
+wire [3:0] t = s == 0 ? b : a;
+wire [3:0] u = s == 1 ? c : t;
+assign y = s == 0 ? d : u;
+endmodule
+
+// one value, written with different widths
+module width(input [1:0] s, input [3:0] a, b, c, output [3:0] y);
+wire [3:0] t = s == 1 ? b : a;
+assign y = s == 2'd1 ? c : t;
+endmodule
+
+module signed_width(input signed [1:0] s, input [3:0] a, b, c, output [3:0] y);
+wire [3:0] t = s == -1 ? b : a;
+assign y = s == 2'sb11 ? c : t;
+endmodule
+
+// two exclusive parts
+module parts(input [1:0] s, input [3:0] a, b, c, d, e, output [3:0] y);
+wire [3:0] t = s == 0 ? b : a;
+wire [3:0] u = s == 1 ? c : t;
+wire [3:0] v = s == 0 ? d : u;
+assign y = s == 1 ? e : v;
+endmodule
+EOT
+proc
+design -save start
+muxpack
+select -assert-count 1 inverted_ok/t:$pmux
+select -assert-none inverted_ok/t:$mux
+select -assert-count 2 parts/t:$pmux
+select -assert-none parts/t:$mux
+select -assert-none inverted/t:$pmux width/t:$pmux signed_width/t:$pmux
+
+design -load start
+hierarchy -top inverted
+copy inverted gold
+muxpack inverted
+simplemap inverted
+miter -equiv -flatten -make_outputs gold inverted miter
+sat -verify -prove trigger 0 miter
+
+design -load start
+hierarchy -top inverted_ok
+copy inverted_ok gold
+muxpack inverted_ok
+simplemap inverted_ok
+miter -equiv -flatten -make_outputs gold inverted_ok miter
+sat -verify -prove trigger 0 miter
+
+design -load start
+hierarchy -top distance
+copy distance gold
+muxpack distance
+simplemap distance
+miter -equiv -flatten -make_outputs gold distance miter
+sat -verify -prove trigger 0 miter
+
+design -load start
+hierarchy -top width
+copy width gold
+muxpack width
+simplemap width
+miter -equiv -flatten -make_outputs gold width miter
+sat -verify -prove trigger 0 miter
+
+design -load start
+hierarchy -top signed_width
+copy signed_width gold
+muxpack signed_width
+simplemap signed_width
+miter -equiv -flatten -make_outputs gold signed_width miter
+sat -verify -prove trigger 0 miter
+
+design -load start
+hierarchy -top parts
+copy parts gold
+muxpack parts
+simplemap parts
+miter -equiv -flatten -make_outputs gold parts miter
+sat -verify -prove trigger 0 miter
