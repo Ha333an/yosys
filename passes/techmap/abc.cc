@@ -318,6 +318,7 @@ struct AbcModuleState {
 	bool en_polarity = false;
 	bool arst_polarity = false;
 	bool srst_polarity = false;
+	bool ce_over_srst = false;
 	RTLIL::SigSpec clk_sig, en_sig, arst_sig, srst_sig;
 
 	int undef_bits_lost = 0;
@@ -446,6 +447,8 @@ bool AbcModuleState::prepare_cell(const AbcSigMap &assign_map, RTLIL::Cell *cell
 			if (srst_polarity != ff.pol_srst)
 				return false;
 			if (srst_sig != assign_map(ff.sig_srst))
+				return false;
+			if (ff.has_ce && ce_over_srst != ff.ce_over_srst)
 				return false;
 			if (ff.val_srst == State::S1) {
 				if (type == G(FF0))
@@ -1588,6 +1591,7 @@ void AbcModuleState::extract(RTLIL::Design *design, RTLIL::Module *module)
 				ff.pol_srst = srst_polarity;
 				ff.sig_srst = srst_sig;
 				ff.val_srst = init;
+				ff.ce_over_srst = ff.has_ce && ce_over_srst;
 			}
 			ff.sig_d = module->wire(remap_ref(module, c->getPort(ID::D).as_wire()->name));
 			ff.sig_q = module->wire(remap_ref(module, c->getPort(ID::Q).as_wire()->name));
@@ -2286,7 +2290,7 @@ struct AbcPass : public Pass {
 				if (wire->port_id > 0 || wire->attributes.get_bool(ID::keep))
 					assign_map.addVal(SigSpec(wire), AbcSigVal(true));
 
-			typedef tuple<bool, RTLIL::SigSpec, bool, RTLIL::SigSpec, bool, RTLIL::SigSpec, bool, RTLIL::SigSpec> clkdomain_t;
+			typedef tuple<bool, RTLIL::SigSpec, bool, RTLIL::SigSpec, bool, RTLIL::SigSpec, bool, RTLIL::SigSpec, bool> clkdomain_t;
 			dict<clkdomain_t, std::vector<RTLIL::Cell*>> assigned_cells;
 
 			if (!clk_str.empty()) {
@@ -2351,7 +2355,8 @@ struct AbcPass : public Pass {
 						ff.has_arst ? ff.pol_arst : true,
 						ff.has_arst ? assign_map(ff.sig_arst) : RTLIL::SigSpec(),
 						ff.has_srst ? ff.pol_srst : true,
-						ff.has_srst ? assign_map(ff.sig_srst) : RTLIL::SigSpec()
+						ff.has_srst ? assign_map(ff.sig_srst) : RTLIL::SigSpec(),
+						ff.has_ce && ff.has_srst && ff.ce_over_srst
 					);
 
 					unassigned_cells.erase(cell);
@@ -2426,7 +2431,7 @@ struct AbcPass : public Pass {
 						expand_queue.swap(next_expand_queue);
 				}
 
-				clkdomain_t key(true, RTLIL::SigSpec(), true, RTLIL::SigSpec(), true, RTLIL::SigSpec(), true, RTLIL::SigSpec());
+				clkdomain_t key(true, RTLIL::SigSpec(), true, RTLIL::SigSpec(), true, RTLIL::SigSpec(), true, RTLIL::SigSpec(), false);
 				for (auto cell : unassigned_cells) {
 					assigned_cells[key].push_back(cell);
 					assigned_cells_reverse[cell] = key;
@@ -2481,6 +2486,7 @@ struct AbcPass : public Pass {
 					state->arst_sig = assign_map(std::get<5>(it.first));
 					state->srst_polarity = std::get<6>(it.first);
 					state->srst_sig = assign_map(std::get<7>(it.first));
+					state->ce_over_srst = std::get<8>(it.first);
 					state->prepare_module(design, mod, assign_map, it.second, dff_mode && !state->clk_sig.empty(), "$");
 				}
 				work_finished_by_index.emplace_back();

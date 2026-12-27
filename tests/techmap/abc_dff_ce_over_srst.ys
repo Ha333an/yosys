@@ -1,0 +1,33 @@
+# abc -dff keeps the priority of the clock enable and the synchronous reset
+read_verilog <<EOT
+module top(input clk, ce, rst, input [3:0] d, output reg [3:0] q);
+initial q = 0;
+always @(posedge clk) begin
+	// the enable has priority
+	if (ce) begin
+		if (rst) q[1:0] <= 0;
+		else q[1:0] <= d[1:0] ^ q[3:2];
+	end
+	// the reset has priority
+	if (rst) q[3:2] <= 0;
+	else if (ce) q[3:2] <= d[3:2] & q[1:0];
+end
+endmodule
+EOT
+proc
+opt_dff
+simplemap
+select -assert-count 2 t:$_SDFFCE_PP0P_
+select -assert-count 2 t:$_SDFFE_PP0P_
+design -save start
+equiv_opt -assert abc -dff
+design -load postopt
+select -assert-count 2 t:$_SDFFCE_PP0P_
+select -assert-count 2 t:$_SDFFE_PP0P_
+
+# With a given clock domain, a reset that depends on the enable is left alone
+design -load start
+equiv_opt -assert abc -clk clk,ce,,rst
+design -load postopt
+select -assert-count 2 t:$_SDFFCE_PP0P_
+select -assert-count 2 t:$_SDFFE_PP0P_
