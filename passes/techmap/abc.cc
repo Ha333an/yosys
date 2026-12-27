@@ -1604,7 +1604,7 @@ void AbcModuleState::extract(RTLIL::Design *design, RTLIL::Module *module)
 		if (c->type == ID($lut) && GetSize(c->getPort(ID::A)) == 1 && c->getParam(ID::LUT).as_int() == 2) {
 			SigSpec my_a = module->wire(remap_ref(module, c->getPort(ID::A).as_wire()->name));
 			SigSpec my_y = module->wire(remap_ref(module, c->getPort(ID::Y).as_wire()->name));
-			module->connect(RTLIL::SigSig(my_a, my_y));
+			module->connect(RTLIL::SigSig(my_y, my_a));
 			continue;
 		}
 

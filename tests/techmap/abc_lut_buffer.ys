@@ -1,0 +1,29 @@
+# A buffer LUT gives a connection from its input to its output
+read_verilog <<EOT
+module top(input clk, input clear, output q, output [1:0] fixed);
+	reg state = 0;
+	always @(posedge clk or posedge clear)
+		if (clear)
+			state <= 0;
+		else
+			state <= 1;
+	assign q = state;
+	assign fixed = 2'd1;
+endmodule
+EOT
+proc
+techmap
+copy top gold
+abc -dff -lut 4 top
+# The barriers keep the direction of the connections
+autoname top
+optbarriers top
+opt top
+optbarriers -remove top
+opt_clean top
+check -assert top
+select -assert-count 1 top/t:$_DFF_PP0_ top/t:$_DFFE_PP0P_ %u
+rename top gate
+async2sync
+miter -equiv -make_outputs -flatten gold gate miter
+sat -verify -seq 4 -prove trigger 0 miter
