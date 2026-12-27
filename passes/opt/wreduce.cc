@@ -606,7 +606,7 @@ struct WreducePass : public Pass {
 						while (GetSize(A) > 1 && A[GetSize(A)-1] == State::S0 && A[GetSize(A)-2] == State::S0)
 							A.remove(GetSize(A)-1, 1);
 					} else {
-						while (GetSize(A) > 0 && A[GetSize(A)-1] == State::S0)
+						while (GetSize(A) > 1 && A[GetSize(A)-1] == State::S0)
 							A.remove(GetSize(A)-1, 1);
 					}
 					if (original_a_width != GetSize(A)) {
@@ -622,7 +622,7 @@ struct WreducePass : public Pass {
 						while (GetSize(B) > 1 && B[GetSize(B)-1] == State::S0 && B[GetSize(B)-2] == State::S0)
 							B.remove(GetSize(B)-1, 1);
 					} else {
-						while (GetSize(B) > 0 && B[GetSize(B)-1] == State::S0)
+						while (GetSize(B) > 1 && B[GetSize(B)-1] == State::S0)
 							B.remove(GetSize(B)-1, 1);
 					}
 					if (original_b_width != GetSize(B)) {
