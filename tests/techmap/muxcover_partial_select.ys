@@ -1,0 +1,82 @@
+# Parts of the tree without a multiplexer do not need a select signal, the
+# other parts still do
+read_verilog -icells <<EOT
+module mux4_b(input [2:0] d, input [1:0] s, output y);
+wire b;
+\$_MUX_ m1 (.A(d[1]), .B(d[2]), .S(s[0]), .Y(b));
+\$_MUX_ m2 (.A(d[0]), .B(b), .S(s[1]), .Y(y));
+endmodule
+
+module mux8_b(input [4:0] d, input [3:0] s, output y);
+wire a, b, c;
+\$_MUX_ m1 (.A(d[0]), .B(d[1]), .S(s[0]), .Y(a));
+\$_MUX_ m2 (.A(d[2]), .B(d[3]), .S(s[1]), .Y(b));
+\$_MUX_ m3 (.A(b), .B(d[4]), .S(s[2]), .Y(c));
+\$_MUX_ m4 (.A(a), .B(c), .S(s[3]), .Y(y));
+endmodule
+
+module mux8_c(input [4:0] d, input [3:0] s, output y);
+wire a, b, c;
+\$_MUX_ m1 (.A(d[0]), .B(d[1]), .S(s[0]), .Y(a));
+\$_MUX_ m2 (.A(d[2]), .B(d[3]), .S(s[1]), .Y(b));
+\$_MUX_ m3 (.A(d[4]), .B(b), .S(s[2]), .Y(c));
+\$_MUX_ m4 (.A(c), .B(a), .S(s[3]), .Y(y));
+endmodule
+
+module \$_MUX4_ (input A, B, C, D, S, T, output Y);
+assign Y = T ? (S ? D : C) : (S ? B : A);
+endmodule
+
+module \$_MUX8_ (input A, B, C, D, E, F, G, H, S, T, U, output Y);
+assign Y = U ? (T ? (S ? H : G) : (S ? F : E)) : (T ? (S ? D : C) : (S ? B : A));
+endmodule
+EOT
+design -save start
+
+design -load start
+select -module mux4_b
+muxcover -mux4=100
+select -clear
+select -assert-count 1 mux4_b/t:$_MUX4_
+design -save cover
+design -load start
+rename mux4_b gold
+design -stash gold
+design -load cover
+flatten mux4_b
+proc mux4_b
+design -copy-from gold -as gold gold
+miter -equiv -flatten -make_outputs gold mux4_b miter
+sat -verify -prove trigger 0 -set-def-inputs -show-ports miter
+
+design -load start
+select -module mux8_b
+muxcover -mux8=100
+select -clear
+select -assert-count 1 mux8_b/t:$_MUX8_
+design -save cover
+design -load start
+rename mux8_b gold
+design -stash gold
+design -load cover
+flatten mux8_b
+proc mux8_b
+design -copy-from gold -as gold gold
+miter -equiv -flatten -make_outputs gold mux8_b miter
+sat -verify -prove trigger 0 -set-def-inputs -show-ports miter
+
+design -load start
+select -module mux8_c
+muxcover -mux8=100
+select -clear
+select -assert-count 1 mux8_c/t:$_MUX8_
+design -save cover
+design -load start
+rename mux8_c gold
+design -stash gold
+design -load cover
+flatten mux8_c
+proc mux8_c
+design -copy-from gold -as gold gold
+miter -equiv -flatten -make_outputs gold mux8_c miter
+sat -verify -prove trigger 0 -set-def-inputs -show-ports miter

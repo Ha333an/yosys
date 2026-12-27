@@ -190,8 +190,14 @@ struct MuxcoverWorker
 
 	int prepare_decode_mux(SigBit &A, SigBit B, SigBit sel, SigBit bit)
 	{
-		if (A == B || A == State::Sx || B == State::Sx || sel == State::Sx)
+		if (A == B || B == State::Sx || sel == State::Sx)
 			return 0;
+
+		// Only one of the two select signals is used
+		if (A == State::Sx) {
+			A = B;
+			return 0;
+		}
 
 		tuple<SigBit, SigBit, SigBit> key(A, B, sel);
 		if (decode_mux_cache.count(key) == 0) {
