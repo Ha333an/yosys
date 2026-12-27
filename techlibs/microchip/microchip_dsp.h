@@ -338,7 +338,14 @@ struct MicrochipDspPack : MatchPattern<MicrochipDspPack, MicrochipDspPackMatch>
 	bool preadd_feeds_mul(const Match &m, Cell *preAdd) const
 	{
 		// Output feeds into one of multiplier input
-		return port(preAdd, ID::Y) == m.sigB || port(preAdd, ID::Y) == m.sigA;
+		for (auto &[sig, name] : {std::make_pair(m.sigA, ID::A), std::make_pair(m.sigB, ID::B)})
+			if (port(preAdd, ID::Y) == sig) {
+				// The sum of two 18-bit values is not cut off in the DSP
+				SigSpec operand = port(m.dsp, name);
+				operand.extend_u0(19, true);
+				return dsp_preadder_fits(*this, preAdd, operand, 19);
+			}
+		return false;
 	}
 
 	void preAddMatching_match_preAdd(const Match &m)
