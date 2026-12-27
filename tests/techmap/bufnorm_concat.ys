@@ -1,0 +1,23 @@
+# Buffers that drive only a part of a wire or several wires
+read_rtlil <<EOT
+module \top
+  wire width 2 input 1 \a
+  wire width 4 output 2 \y
+  wire width 2 output 3 \z
+  cell $buf $1
+    parameter \WIDTH 2
+    connect \A \a
+    connect \Y \y [1:0]
+  end
+  cell $buf $2
+    parameter \WIDTH 4
+    connect \A { \a 2'01 }
+    connect \Y { \y [3:2] \z }
+  end
+end
+EOT
+copy top gold
+bufnorm
+bufnorm -conn
+miter -equiv -flatten -make_outputs gold top miter
+sat -verify -prove trigger 0 -show-ports miter
