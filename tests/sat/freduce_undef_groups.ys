@@ -1,0 +1,51 @@
+# m, p and q are equal, but p is undefined for u = 5, and q for u = 5 and u = 3.
+# m depends on p and p depends on q, so m cannot drive them. In the group of p and q
+# only p can be the driver. The order of the signals must not matter.
+read_verilog <<EOT
+module part(input a, input [2:0] u, output [3:0] y);
+	wire q, p, n, m;
+	assign q = (u == 5 || u == 3) ? 1'bx : n;
+	assign p = (u == 5) ? 1'bx : (u == 3) ? a : q;
+	assign m = (u == 5) ? a : p;
+	assign n = (a ^ (u == 5 || u == 3)) ^ (^u);
+	assign y = {(u == 5) ? 1'b0 : p, (u == 5 || u == 3) ? 1'b0 : q, n, m};
+endmodule
+module part_reverse(input a, input [2:0] u, output [3:0] y);
+	wire m, n, p, q;
+	assign y = {(u == 5) ? 1'b0 : p, (u == 5 || u == 3) ? 1'b0 : q, n, m};
+	assign n = (a ^ (u == 5 || u == 3)) ^ (^u);
+	assign m = (u == 5) ? a : p;
+	assign p = (u == 5) ? 1'bx : (u == 3) ? a : q;
+	assign q = (u == 5 || u == 3) ? 1'bx : n;
+endmodule
+module top(input a, input [2:0] u, output [7:0] y);
+	part i1 (a, u, y[3:0]);
+	part_reverse i2 (a, u, y[7:4]);
+endmodule
+EOT
+hierarchy -top top
+proc
+design -save start
+flatten
+copy top gate
+cd gate
+freduce
+cd ..
+miter -equiv -make_outputs -flatten top gate miter
+sat -verify -prove trigger 0 miter
+
+design -load start
+copy part gate
+cd gate
+freduce
+cd ..
+miter -equiv -make_outputs -flatten part gate miter
+sat -verify -prove trigger 0 miter
+
+design -load start
+copy part_reverse gate
+cd gate
+freduce
+cd ..
+miter -equiv -make_outputs -flatten part_reverse gate miter
+sat -verify -prove trigger 0 miter

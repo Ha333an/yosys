@@ -49,8 +49,6 @@ struct equiv_bit_t
 			return depth < other.depth;
 		if (inverted != other.inverted)
 			return inverted < other.inverted;
-		if (drv != other.drv)
-			return drv < other.drv;
 		return bit < other.bit;
 	}
 };
@@ -462,9 +460,6 @@ struct PerformReduction
 				return;
 			}
 
-			for (int idx : undef_slaves)
-				out_depth[idx] = std::numeric_limits<int>::max();
-
 			if (config.verbose_level >= 1) {
 				std::string message = stringf("%s    Found %d equivalent signals:", indt, int(bucket.size()));
 				for (int idx : bucket)
@@ -529,21 +524,22 @@ struct PerformReduction
 					undef_slaves.push_back(idx);
 			}
 
-			if (undef_slaves.size() == bucket.size()) {
+			if (undef_slaves.size() == r.size()) {
 				if (config.verbose_level >= 1)
 					log("    Complex undef overlap. None of the signals covers the others.\n");
 				// FIXME: We could try to further shatter a group with complex undef overlaps
-				return;
+				continue;
 			}
 
-			for (int idx : undef_slaves)
-				out_depth[idx] = std::numeric_limits<int>::max();
+			// These signals must not be the master of this group. This is not true for
+			// other groups with the same signals, so do not change out_depth.
+			pool<int> not_master(undef_slaves.begin(), undef_slaves.end());
 
 			std::vector<equiv_bit_t> result;
 
 			for (int idx : r) {
 				equiv_bit_t bit;
-				bit.depth = out_depth[idx];
+				bit.depth = not_master.count(idx) ? std::numeric_limits<int>::max() : out_depth[idx];
 				bit.inverted = out_inverted[idx];
 				bit.drv = drivers.count(out_bits[idx]) ? drivers.at(out_bits[idx]).first : NULL;
 				bit.bit = out_bits[idx];
@@ -579,6 +575,9 @@ struct FreduceWorker
 	drivers_t drivers;
 	std::set<std::pair<RTLIL::SigBit, RTLIL::SigBit>> inv_pairs;
 
+	// Slaves that are already connected, with their new driver
+	std::map<RTLIL::SigBit, RTLIL::SigBit> rewired;
+
 	FreduceWorker(const FreduceConfig &config, int &reduce_counter, RTLIL::Design *design, RTLIL::Module *module) :
 			config(config), reduce_counter(reduce_counter), design(design), module(module), sigmap(module)
 	{
@@ -588,6 +587,11 @@ struct FreduceWorker
 	{
 		if (needle == haystack)
 			return true;
+		for (auto it = rewired.find(haystack); it != rewired.end(); it = rewired.find(haystack)) {
+			haystack = it->second;
+			if (needle == haystack)
+				return true;
+		}
 		if (haystack.wire == NULL || needle.wire == NULL || drivers.count(haystack) == 0)
 			return false;
 
@@ -725,6 +729,12 @@ struct FreduceWorker
 					continue;
 				}
 
+				// A signal that is undefined for some inputs can be in more than one group
+				if (rewired.count(grp[i].bit)) {
+					log("      Skipping already connected slave: %s\n", log_signal(grp[i].bit));
+					continue;
+				}
+
 				if (find_bit_in_cone(grp[i].bit, grp.front().bit)) {
 					log("      Skipping dependency of master: %s\n", log_signal(grp[i].bit));
 					continue;
@@ -753,6 +763,7 @@ struct FreduceWorker
 				}
 				else
 					module->connect(RTLIL::SigSig(grp[i].bit, grp[0].bit));
+				rewired[grp[i].bit] = grp[0].bit;
 
 				rewired_sigbits++;
 			}
