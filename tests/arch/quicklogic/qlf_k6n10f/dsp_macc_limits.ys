@@ -1,0 +1,41 @@
+# The accumulator in the DSP adds or subtracts the complete product
+read_verilog <<EOT
+module top(input clk, en, load, input signed [2:0] a, b, c, d, e, f, input [2:0] g, h, input signed [3:0] x, input [3:0] u,
+		output reg signed [8:0] fits, minus, cut, reversed, preset, loaded, output reg [8:0] positive, mixed);
+	wire signed [6:0] pa = a * x, pb = b * x, pd = d * x, pe = e * x, pf = f * x;
+	wire signed [2:0] part = c * x;
+	wire [6:0] pg = g * u;
+	wire signed [6:0] ph = h * u;
+	initial {fits, minus, cut, reversed, loaded, positive, mixed} = 0;
+	initial preset = 5;
+	always @(posedge clk) begin
+		fits <= fits + pa;
+		if (en) minus <= minus - pb;
+		cut <= cut + part;
+		reversed <= pd - reversed;
+		preset <= preset + pe;
+		if (load) loaded <= pf; else loaded <= loaded - pf;
+		positive <= positive + pg;
+		mixed <= $signed(mixed) + ph;
+	end
+endmodule
+EOT
+hierarchy -top top
+proc
+design -save input
+synth_quicklogic -family qlf_k6n10f
+select -assert-count 3 t:QL_DSP2_MULTACC
+techmap -wb -D EQUIV -autoproc -map +/quicklogic/common/cells_sim.v -map +/quicklogic/qlf_k6n10f/cells_sim.v -map +/quicklogic/qlf_k6n10f/dsp_sim.v
+flatten
+async2sync
+opt -full
+rename top gate
+design -stash gate
+design -load input
+async2sync
+rename top gold
+design -copy-from gate -as gate gate
+miter -equiv -make_outputs -flatten gold gate miter
+hierarchy -top miter
+opt -fast
+sat -verify -prove trigger 0 -seq 4 -show-ports miter

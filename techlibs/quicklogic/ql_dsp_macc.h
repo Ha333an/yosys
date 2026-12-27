@@ -101,6 +101,24 @@ struct QlDspMacc : MatchPattern<QlDspMacc, QlDspMaccMatch>
 		branch(m, &Match::output_registered, &QlDspMacc::match_add);
 	}
 
+	// The DSP calculates acc + a * b or acc - a * b with the complete product
+	bool add_fits(const Match &m, Cell *add, IdString BA) const
+	{
+		bool ab_signed = param(m.mul, ID::A_SIGNED).as_bool();
+		if (param(m.mul, ID::B_SIGNED).as_bool() != ab_signed)
+			return false;
+		// The product must be the B operand of a subtraction, and the first
+		// product can not be loaded without the minus sign
+		if (add->type == ID($sub) && (BA != ID::A || m.mux_in_pattern))
+			return false;
+		// A product that is cut off must not be extended again
+		int mul_width = GetSize(port(m.mul, ID::Y)), acc_width = GetSize(port(add, ID::Y));
+		if (mul_width >= acc_width)
+			return true;
+		return mul_width >= GetSize(port(m.mul, ID::A)) + GetSize(port(m.mul, ID::B)) &&
+				param(add, ID::A_SIGNED).as_bool() == ab_signed && param(add, ID::B_SIGNED).as_bool() == ab_signed;
+	}
+
 	void match_add(const Match &m)
 	{
 		MatchFrame frame(ctx);
@@ -110,6 +128,8 @@ struct QlDspMacc : MatchPattern<QlDspMacc, QlDspMaccMatch>
 			// IFF there's no mux in the pattern and the multiplier-accumulator result
 			// is taken unregistered
 			if (nusers(port(add, ID::Y)) != (!m.mux_in_pattern && !m.output_registered ? 3 : 2))
+				continue;
+			if (!add_fits(m, add, BA))
 				continue;
 			Match n = m;
 			n.add = add;
@@ -140,7 +160,18 @@ struct QlDspMacc : MatchPattern<QlDspMacc, QlDspMaccMatch>
 
 	bool ff_users_fit(const Match &m, Cell *ff) const
 	{
-		return nusers(port(ff, ID::Q)) == (m.output_registered ? 3 : 2);
+		if (nusers(port(ff, ID::Q)) != (m.output_registered ? 3 : 2))
+			return false;
+		// The accumulator starts with zero, and the reset clears it
+		SigSpec q = port(ff, ID::Q);
+		for (auto chunk : q.chunks()) {
+			Const init = chunk.wire->attributes.at(ID::init, Const());
+			if (!init.empty())
+				for (auto bit : init.extract(chunk.offset, chunk.width))
+					if (bit == State::S1)
+						return false;
+		}
+		return !ff->type.in(ID($adff), ID($adffe)) || param(ff, ID::ARST_VALUE).is_fully_zero();
 	}
 
 	void match_ff(const Match &m)
