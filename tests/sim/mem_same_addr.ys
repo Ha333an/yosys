@@ -1,0 +1,25 @@
+# Two ports write different values to the same address with one clock edge
+read_verilog -formal <<EOT
+module top(input clk);
+	reg [1:0] n = 0;
+	reg [3:0] mem [0:3];
+	integer i;
+	initial for (i = 0; i < 4; i = i + 1) mem[i] = 0;
+	always @(posedge clk) begin
+		n <= n + 1;
+		mem[n] <= 4'd5;
+		mem[n & 2'd2] <= 4'd9;
+	end
+	reg start = 1;
+	always @(posedge clk) start <= 0;
+	wire [3:0] first = mem[0], second = mem[1], third = mem[2];
+	always @* if (!start) begin
+		assert (first == 4'd9);
+		if (n == 2) assert (second == 4'd5);
+		if (n == 3) assert (third == 4'd9);
+	end
+endmodule
+EOT
+prep -top top
+chformal -lower
+sim -clock clk -n 6 -assert

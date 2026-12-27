@@ -770,6 +770,10 @@ struct SimInstance
 			mem_state_t &mdb = it.second;
 			auto &mem = *mdb.mem;
 
+			// Written bits of all ports, the last port wins. Compare only the result with
+			// the contents, or two ports with the same address change them forever.
+			dict<int, State> written_bits;
+
 			for (int port_idx = 0; port_idx < GetSize(mem.wr_ports); port_idx++)
 			{
 				auto &port = mem.wr_ports[port_idx];
@@ -801,16 +805,20 @@ struct SimInstance
 					int index = addr_int - mem.start_offset;
 					if (index >= 0 && index < mem.size)
 						for (int i = 0; i < (mem.width << port.wide_log2); i++)
-							if (enable[i] == State::S1 && mdb.data.at(index*mem.width+i) != data[i]) {
-								mdb.data.set(index*mem.width+i, data[i]);
-								dirty_memories.insert(mem.memid);
-								did_something = true;
-							}
+							if (enable[i] == State::S1)
+								written_bits[index*mem.width+i] = data[i];
 
 					for (int i = 0; i < 1 << port.wide_log2; i++)
 						register_memory_addr(it.first, addr_int + i);
 				}
 			}
+
+			for (auto &bit : written_bits)
+				if (mdb.data.at(bit.first) != bit.second) {
+					mdb.data.set(bit.first, bit.second);
+					dirty_memories.insert(mem.memid);
+					did_something = true;
+				}
 		}
 
 		for (auto it : children)
