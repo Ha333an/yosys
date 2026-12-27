@@ -43,7 +43,10 @@ generate
         //   equal (propagating this equality if A and B turn out to be so)
         localparam CI = _TECHMAP_CELLTYPE_ == "$ge";
         $__CMP2LCU #(.AB_WIDTH(WIDTH), .AB_SIGNED(A_SIGNED && B_SIGNED), .LCU_WIDTH(1), .BUDGET(`LUT_WIDTH), .CI(CI))
-            _TECHMAP_REPLACE_ (.A(AA), .B(BB), .P(1'b1), .G(1'b0), .Y(Y));
+            _TECHMAP_REPLACE_ (.A(AA), .B(BB), .P(1'b1), .G(1'b0), .Y(Y[0]));
+        // The result has one bit, the other bits are zero
+        if (Y_WIDTH > 1)
+            assign Y[Y_WIDTH-1:1] = 1'b0;
     end
 endgenerate
 endmodule

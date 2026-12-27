@@ -50,3 +50,19 @@ equiv_opt -assert techmap -map +/cmp2lcu.v -D LUT_WIDTH=3
 design -load postopt
 select -assert-count 8 t:$lcu r:WIDTH=4 %i
 select -assert-none t:$gt t:$ge t:$lt t:$le
+
+# The upper bits of a wide result are zero
+design -reset
+read_verilog <<EOT
+module top(input [3:0] a, b, output [2:0] gt, lt, ge, le);
+assign gt = a > b;
+assign lt = a < b;
+assign ge = a >= b;
+assign le = a <= b;
+endmodule
+EOT
+select -assert-count 4 r:Y_WIDTH=3
+equiv_opt -assert techmap -map +/cmp2lcu.v -D LUT_WIDTH=4
+design -load postopt
+select -assert-none t:$gt t:$ge t:$lt t:$le
+check -assert
