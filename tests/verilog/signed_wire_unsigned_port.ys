@@ -1,0 +1,107 @@
+# The name of a signed wire is a signed operand in the written Verilog file.
+# It must not make an unsigned cell signed.
+! mkdir -p temp
+read_rtlil <<EOT
+module \top
+  wire width 2 input 1 signed \a
+  wire width 2 input 2 signed \b
+  wire width 4 output 3 \sub
+  wire width 4 output 4 \shr
+  wire width 1 output 5 \lt
+  wire width 1 output 6 \shx
+  wire width 4 input 7 \d
+  wire width 4 output 8 \neg
+  wire width 4 output 9 \rom
+  memory width 4 size 4 \mem
+  cell $sub $1
+    parameter \A_SIGNED 0
+    parameter \B_SIGNED 0
+    parameter \A_WIDTH 2
+    parameter \B_WIDTH 2
+    parameter \Y_WIDTH 4
+    connect \A \a
+    connect \B \b
+    connect \Y \sub
+  end
+  cell $shr $2
+    parameter \A_SIGNED 0
+    parameter \B_SIGNED 0
+    parameter \A_WIDTH 2
+    parameter \B_WIDTH 2
+    parameter \Y_WIDTH 4
+    connect \A \a
+    connect \B \b
+    connect \Y \shr
+  end
+  cell $lt $3
+    parameter \A_SIGNED 0
+    parameter \B_SIGNED 0
+    parameter \A_WIDTH 2
+    parameter \B_WIDTH 2
+    parameter \Y_WIDTH 1
+    connect \A \a
+    connect \B \b
+    connect \Y \lt
+  end
+  cell $shiftx $4
+    parameter \A_SIGNED 0
+    parameter \B_SIGNED 0
+    parameter \A_WIDTH 4
+    parameter \B_WIDTH 2
+    parameter \Y_WIDTH 1
+    connect \A \d
+    connect \B \a
+    connect \Y \shx
+  end
+  cell $neg $5
+    parameter \A_SIGNED 0
+    parameter \A_WIDTH 2
+    parameter \Y_WIDTH 4
+    connect \A \a
+    connect \Y \neg
+  end
+  cell $meminit_v2 $6
+    parameter \MEMID "\\mem"
+    parameter \PRIORITY 0
+    parameter \ABITS 2
+    parameter \WORDS 4
+    parameter \WIDTH 4
+    connect \ADDR 2'00
+    connect \DATA 16'1001011000111100
+    connect \EN 4'1111
+  end
+  cell $memrd_v2 $7
+    parameter \MEMID "\\mem"
+    parameter \ABITS 2
+    parameter \WIDTH 4
+    parameter \CLK_ENABLE 0
+    parameter \CLK_POLARITY 0
+    parameter \TRANSPARENCY_MASK 0'x
+    parameter \COLLISION_X_MASK 0'x
+    parameter \ARST_VALUE 4'x
+    parameter \SRST_VALUE 4'x
+    parameter \INIT_VALUE 4'x
+    parameter \CE_OVER_SRST 0
+    connect \CLK 1'x
+    connect \EN 1'1
+    connect \ARST 1'0
+    connect \SRST 1'0
+    connect \ADDR \a
+    connect \DATA \rom
+  end
+end
+EOT
+write_verilog -noattr temp/signed_wire_unsigned_port.v
+memory_map
+opt_clean
+rename top gold
+design -stash gold
+read_verilog temp/signed_wire_unsigned_port.v
+proc
+memory_map
+opt_clean
+rename top gate
+design -copy-from gold -as gold gold
+miter -equiv -flatten -make_outputs gold gate miter
+sat -verify -prove trigger 0 -show-ports miter
+! grep -qF 'mem[$unsigned(a)]' temp/signed_wire_unsigned_port.v

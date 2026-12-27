@@ -457,6 +457,24 @@ struct VerilogWriter
 		}
 	}
 
+	// Is this signal written as the plain name of a wire that is declared as signed?
+	static bool is_signed_wire(const RTLIL::SigSpec &sig)
+	{
+		return sig.is_wire() && sig.as_wire()->is_signed;
+	}
+
+	// Dump an unsigned operand or index. The name of a signed wire is a signed operand in Verilog.
+	void dump_sigspec_unsigned(std::ostream &f, const RTLIL::SigSpec &sig)
+	{
+		if (is_signed_wire(sig)) {
+			f << stringf("$unsigned(");
+			dump_sigspec(f, sig);
+			f << stringf(")");
+		} else {
+			dump_sigspec(f, sig);
+		}
+	}
+
 	void dump_attributes(std::ostream &f, std::string indent, const RTLIL::AttrObject *obj, std::string term = "\n", bool regattr = false, bool as_comment = false)
 	{
 		if (config.noattr)
@@ -761,7 +779,7 @@ struct VerilogWriter
 					if (port.wide_log2)
 						os << stringf("[%d:%d]", (sub + 1) * mem.width - 1, sub * mem.width);
 					os << stringf(" <= %s[", mem_id);
-					dump_sigspec(os, addr);
+					dump_sigspec_unsigned(os, addr);
 					os << stringf("];\n");
 					clk_to_lof_body[clk_domain_str].push_back(os.str());
 				}
@@ -914,7 +932,7 @@ struct VerilogWriter
 
 					std::ostringstream os, os2;
 					dump_sigspec(os, port.data.extract(sub * mem.width, mem.width));
-					dump_sigspec(os2, addr);
+					dump_sigspec_unsigned(os2, addr);
 					std::string line = stringf("assign %s = %s[%s];\n", os.str(), mem_id, os2.str());
 					clk_to_lof_body[""].push_back(line);
 				}
@@ -1011,7 +1029,7 @@ struct VerilogWriter
 							f << stringf("%s%s%s", indent, indent, indent);
 						}
 						f << stringf("%s[", mem_id);
-						dump_sigspec(f, addr);
+						dump_sigspec_unsigned(f, addr);
 						if (width == GetSize(port.en))
 							f << stringf("] <= ");
 						else
@@ -1095,6 +1113,10 @@ struct VerilogWriter
 			f << stringf("$signed(");
 			dump_sigspec(f, cell->getPort(port));
 			f << stringf(")");
+		} else if (signed_param != IdString::Null && cell->parameters.count(signed_param) > 0 &&
+				!cell->type.in(ID($reduce_and), ID($reduce_or), ID($reduce_xor), ID($reduce_xnor), ID($reduce_bool),
+						ID($logic_not), ID($logic_and), ID($logic_or))) {
+			dump_sigspec_unsigned(f, cell->getPort(port));
 		} else {
 			dump_sigspec(f, cell->getPort(port));
 		}
@@ -1525,11 +1547,7 @@ struct VerilogWriter
 			f << stringf("%s" "assign ", indent);
 			dump_sigspec(f, cell->getPort(ID::Y));
 			f << stringf(" = %s[", temp_id);
-			if (cell->getParam(ID::B_SIGNED).as_bool())
-				f << stringf("$signed(");
-			dump_sigspec(f, cell->getPort(ID::B));
-			if (cell->getParam(ID::B_SIGNED).as_bool())
-				f << stringf(")");
+			dump_cell_expr_port(f, cell, ID::B, true);
 			f << stringf(" +: %d", cell->getParam(ID::Y_WIDTH).as_int());
 			f << stringf("];\n");
 			return true;
