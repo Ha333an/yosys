@@ -1,0 +1,40 @@
+# All bits of the arithmetic cells are constant or copies and no bit is left
+read_rtlil <<EOT
+module \top
+  wire width 4 input 1 \a
+  wire width 4 output 2 \y
+  wire width 4 output 3 \x
+  wire width 4 output 4 \co
+  wire width 4 output 5 \z
+  cell $alu $1
+    parameter \A_SIGNED 0
+    parameter \B_SIGNED 0
+    parameter \A_WIDTH 4
+    parameter \B_WIDTH 4
+    parameter \Y_WIDTH 4
+    connect \A \a
+    connect \B 4'1111
+    connect \BI 1'1
+    connect \CI 1'0
+    connect \Y \y
+    connect \X \x
+    connect \CO \co
+  end
+  cell $sub $2
+    parameter \A_SIGNED 0
+    parameter \B_SIGNED 0
+    parameter \A_WIDTH 4
+    parameter \B_WIDTH 4
+    parameter \Y_WIDTH 4
+    connect \A { \a [3] 3'100 }
+    connect \B 4'0100
+    connect \Y \z
+  end
+end
+EOT
+copy top gate
+opt_expr -fine gate
+select -assert-none gate/t:$alu gate/t:$sub
+techmap
+miter -equiv -make_outputs -flatten top gate miter
+sat -verify -prove trigger 0 miter

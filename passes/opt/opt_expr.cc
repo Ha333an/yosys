@@ -959,6 +959,12 @@ void OptExprWorker::replace_const_cells(bool consume_x)
 				}
 				if (i > 0) {
 					log_debug("Stripping %d LSB bits of %s cell %s in module %s.\n", i, cell->type.unescape(), cell, module);
+					if (i == GetSize(sig_y)) {
+						// No bits are left
+						module->remove(cell);
+						did_something = true;
+						goto next_cell;
+					}
 					SigSpec new_a = sig_a.extract_end(i);
 					SigSpec new_b = sig_b.extract_end(i);
 					if (new_a.empty() && is_signed)
@@ -1015,6 +1021,12 @@ void OptExprWorker::replace_const_cells(bool consume_x)
 				}
 				if (i > 0) {
 					log_debug("Stripping %d LSB bits of %s cell %s in module %s.\n", i, cell->type.unescape(), cell, module);
+					if (i == GetSize(sig_y)) {
+						// No bits are left
+						module->remove(cell);
+						did_something = true;
+						goto next_cell;
+					}
 					SigSpec new_a = sig_a.extract_end(i);
 					SigSpec new_b = sig_b.extract_end(i);
 					if (new_a.empty() && is_signed)
