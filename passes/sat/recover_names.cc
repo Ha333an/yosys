@@ -161,11 +161,32 @@ struct RecoverModuleWorker {
         ce->clear();
         for (auto anchor : anchors) {
             SigBit bit = (*sigmap)(SigBit(flat->wire(anchor.first.name), anchor.first.bit));
-            // Ignore in the rare case that it's already determined
-            SigSpec res(bit);
-            if (ce->eval(res))
+            // Ignore in the rare case that it's already determined. Do not evaluate cells
+            // here, since only some of their outputs may be set yet.
+            SigSpec res = ce->values_map(ce->assign_map(bit));
+            if (res.is_fully_const())
                 continue;
             ce->set(bit, anchor.second);
+        }
+        // If only some output bits of a cell are anchors, their values do not match the
+        // function of the cell. The cell can't be evaluated for its other bits.
+        for (auto cell : flat->cells()) {
+            SigSpec other_bits;
+            bool has_anchor = false;
+            for (auto &conn : cell->connections()) {
+                if (!cell->output(conn.first))
+                    continue;
+                for (auto bit : (*sigmap)(conn.second)) {
+                    if (!bit.wire)
+                        continue;
+                    if (anchors.count(IdBit(bit.wire->name, bit.offset)))
+                        has_anchor = true;
+                    else
+                        other_bits.append(bit);
+                }
+            }
+            if (has_anchor && !other_bits.empty())
+                ce->stop(other_bits);
         }
         // Only evaluate IdBits that exist in the non-flat design; as they are all we care about
         for (auto idbit : flat2orig) {
@@ -377,15 +398,17 @@ struct RecoverModuleWorker {
         for (auto pair : gate2gold) {
             SigBit gate_bit = flat2orig.at(pair.first);
             Wire *gold_wire = gold->wire(pair.second.bit.name);
-            rename_map[gate_bit] = std::make_pair(pair.second, gold_wire);
+            InvBit gold_bit = pair.second;
+            gold_bit.bit.name = design->twines().copy_from(gold->design->twines(), gold_bit.bit.name);
+            rename_map[gate_bit] = std::make_pair(gold_bit, gold_wire);
             if (root2buffered.count(gate_bit)) {
                 int buf_idx = 0;
                 for (auto buf_bit : root2buffered.at(gate_bit)) {
-                    std::string buf_name_str = stringf("%s_buf_%d", design->twines().str(pair.second.bit.name), ++buf_idx);
+                    std::string buf_name_str = stringf("%s_buf_%d", design->twines().str(gold_bit.bit.name), ++buf_idx);
                     if (buf_name_str[0] == '\\')
                         buf_name_str[0] = '$';
                     rename_map[buf_bit] = std::make_pair(
-                        InvBit(IdBit(design->twines().add(buf_name_str), pair.second.bit.bit), pair.second.inverted), gold_wire);
+                        InvBit(IdBit(design->twines().add(buf_name_str), gold_bit.bit.bit), gold_bit.inverted), gold_wire);
                 }
             }
         }
@@ -422,6 +445,7 @@ struct RecoverModuleWorker {
             SigBit new_bit(new_wire, new_name.bit);
             unused_bits.erase(new_bit);
             // Replace all users
+            bool driver_moved = false;
             if (bit2port.count(old_bit))
                 for (auto port_ref : bit2port.at(old_bit)) {
                     Cell *cell = std::get<0>(port_ref);
@@ -431,7 +455,11 @@ struct RecoverModuleWorker {
                     port_sig.replace(port_bit, new_bit);
                     cell->unsetPort(port_name);
                     cell->setPort(port_name, port_sig);
+                    driver_moved |= cell->output(port_name);
                 }
+            // Module ports and connections can use the old name
+            if (driver_moved)
+                mod->connect(old_bit, new_bit);
         }
     }
 
@@ -565,7 +593,8 @@ struct RecoverNamesWorker {
 
     void analyse_mod(Module *gate_mod)
     {
-        Module *gold_mod = gold_design.module(gate_mod->name);
+        // The names of the two designs are in different pools
+        Module *gold_mod = gold_design.module(gold_design.twines().find_from(design->twines(), gate_mod->name));
         if (!gold_mod)
             return;
 
@@ -579,8 +608,9 @@ struct RecoverNamesWorker {
         dict<IdBit, IdBit> gold_anchors, gate_anchors;
 
         for (auto gold_bit : gold_worker.bit2driver) {
-            if (gate_worker.bit2primary.count(gold_bit.first)) {
-                IdBit gate_bit = gate_worker.bit2primary.at(gold_bit.first);
+            IdBit same_name(design->twines().find_from(gold_design.twines(), gold_bit.first.name), gold_bit.first.bit);
+            if (gate_worker.bit2primary.count(same_name)) {
+                IdBit gate_bit = gate_worker.bit2primary.at(same_name);
                 if (!gate_worker.bit2driver.count(gate_bit))
                     continue;
                 gold_anchors[gold_bit.first] = gate_bit;
@@ -669,7 +699,7 @@ struct RecoverNamesWorker {
     {
         // Make a backup copy of the pre-mapping design for later
         for (auto mod : design->modules())
-            gold_design.add(mod->clone());
+            mod->clone(&gold_design);
 
         run_pass(command, design);
 

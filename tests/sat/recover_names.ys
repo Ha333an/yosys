@@ -1,0 +1,58 @@
+# The names of the original design are used after the design has changed
+read_verilog <<EOT
+module top(input clk, input [3:0] a, b, input s, output [3:0] y, output z, output reg [3:0] q = 0, output d);
+	wire [3:0] sum = a + b;
+	wire [3:0] masked = sum & {4{s}};
+	wire [3:0] same_sum = b + a;
+	wire odd = ^masked;
+	wire even = ~odd;
+	assign y = masked | same_sum;
+	assign z = even;
+	assign d = a[0] / 2'd1;
+	always @(posedge clk) q <= masked ^ q;
+endmodule
+EOT
+proc
+design -save start
+recover_names opt
+design -stash changed
+design -copy-from start -as gold top
+design -copy-from changed -as gate top
+select -module gate
+check -assert
+select -clear
+miter -equiv -make_outputs -flatten gold gate miter
+sat -verify -seq 4 -prove trigger 0 miter
+
+design -load start
+recover_names synth
+design -stash changed
+design -copy-from start -as gold top
+design -copy-from changed -as gate top
+select -module gate
+check -assert
+select -clear
+miter -equiv -make_outputs -flatten gold gate miter
+sat -verify -seq 4 -prove trigger 0 miter
+
+# A cell with two outputs, where only one of them has a name of the original design
+design -reset
+read_verilog <<EOT
+module top(input [3:0] a, b, c, d, input s, output [3:0] y, output z);
+	wire [3:0] sum = a + b + c + d;
+	wire [3:0] low = a ^ b ^ c;
+	assign y = s ? sum : low;
+	assign z = sum > 4'd3;
+endmodule
+EOT
+proc
+design -save start
+recover_names arith_tree -strategy 42
+design -stash changed
+design -copy-from start -as gold top
+design -copy-from changed -as gate top
+select -module gate
+check -assert
+select -clear
+miter -equiv -make_outputs -flatten gold gate miter
+sat -verify -prove trigger 0 miter
