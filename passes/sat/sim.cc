@@ -184,6 +184,10 @@ struct SimInstance
 		State past_clk;
 		State past_ce;
 		State past_srst;
+		State past_aload;
+		State past_arst;
+		Const past_clr;
+		Const past_set;
 
 		FfData data;
 	};
@@ -343,6 +347,10 @@ struct SimInstance
 				ff.past_clk = State::Sx;
 				ff.past_ce = State::Sx;
 				ff.past_srst = State::Sx;
+				ff.past_aload = State::Sx;
+				ff.past_arst = State::Sx;
+				ff.past_clr = Const(State::Sx, ff_data.width);
+				ff.past_set = Const(State::Sx, ff_data.width);
 				ff.data = ff_data;
 				ff_database[cell] = ff;
 
@@ -726,6 +734,19 @@ struct SimInstance
 						((!ff_data.ce_over_srst) || (ff_data.ce_over_srst && ce))) {
 						current_q = ff_data.val_srst;
 					}
+					// The edge has no effect if an async control was active. This control
+					// can be released by the same edge, so use the value from before it.
+					if (ff_data.has_aload && ff.past_aload == (ff_data.pol_aload ? State::S1 : State::S0))
+						current_q = ff.past_ad;
+					if (ff_data.has_arst && ff.past_arst == (ff_data.pol_arst ? State::S1 : State::S0))
+						current_q = ff_data.val_arst;
+					if (ff_data.has_sr)
+						for (int i = 0; i < ff_data.width; i++) {
+							if (ff.past_clr[i] == (ff_data.pol_clr ? State::S1 : State::S0))
+								current_q.set(i, State::S0);
+							else if (ff.past_set[i] == (ff_data.pol_set ? State::S1 : State::S0))
+								current_q.set(i, State::S1);
+						}
 				}
 			}
 			// async load
@@ -874,6 +895,17 @@ struct SimInstance
 
 			if (ff.data.has_srst)
 				ff.past_srst = get_state(ff.data.sig_srst)[0];
+
+			if (ff.data.has_aload)
+				ff.past_aload = get_state(ff.data.sig_aload)[0];
+
+			if (ff.data.has_arst)
+				ff.past_arst = get_state(ff.data.sig_arst)[0];
+
+			if (ff.data.has_sr) {
+				ff.past_clr = get_state(ff.data.sig_clr);
+				ff.past_set = get_state(ff.data.sig_set);
+			}
 		}
 
 		for (auto &it : mem_database)

@@ -1,0 +1,36 @@
+# The clock edge that releases an asynchronous control does not load the data
+read_verilog -formal -icells <<EOT
+module top(input clk);
+	reg [2:0] n = 0;
+	always @(posedge clk) n <= n + 1;
+	reg ctrl = 1;
+	always @(posedge clk) ctrl <= n < 2;
+
+	reg r = 0;
+	always @(posedge clk or posedge ctrl)
+		if (ctrl) r <= 0;
+		else r <= 1;
+
+	wire s, l;
+	\$_DFFSR_PPP_ sr (.C(clk), .S(1'b0), .R(ctrl), .D(1'b1), .Q(s));
+	\$_ALDFF_PP_ al (.C(clk), .L(ctrl), .AD(1'b0), .D(1'b1), .Q(l));
+
+	// ctrl is high for n = 0, 1 and 2 and low for n = 3
+	reg [2:0] steps = 0;
+	always @(posedge clk) if (steps != 7) steps <= steps + 1;
+	always @* if (steps == 3) begin
+		assert (!ctrl);
+		assert (r == 0);
+		assert (s == 0);
+		assert (l == 0);
+	end
+	always @* if (steps == 4) begin
+		assert (r == 1);
+		assert (s == 1);
+		assert (l == 1);
+	end
+endmodule
+EOT
+proc
+chformal -lower
+sim -clock clk -n 6 -assert
