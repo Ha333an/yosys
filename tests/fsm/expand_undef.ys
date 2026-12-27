@@ -1,0 +1,47 @@
+# The unused branches of the multiplexers are undefined and feed merged cells
+read_verilog <<EOT
+module top(input clk, input rst, input [2:0] sel, input a, b, output reg busy, output reg [3:0] cnt);
+	reg next;
+	always @* begin
+		next = a;
+		if (sel[2]) begin
+			case (sel[1:0])
+				2'b01: begin
+					case (b)
+						1'b0: next = 1'b0;
+					endcase
+				end
+				2'b10: next = 1'b1;
+			endcase
+		end
+	end
+	reg [1:0] state;
+	always @(posedge clk)
+		if (rst)
+			state <= 2'b00;
+		else
+			state <= next ? 2'b11 : 2'b00;
+	always @* busy = state == 2'b11;
+	always @(posedge clk)
+		if (rst)
+			cnt <= 0;
+		else if (next)
+			cnt <= cnt + 1;
+endmodule
+EOT
+proc
+opt_clean
+rename top gold
+copy gold gate
+cd gate
+fsm_detect
+fsm_extract
+select -assert-count 1 t:$fsm
+fsm_opt
+opt_clean
+fsm_opt
+fsm_expand
+fsm_map
+cd ..
+miter -equiv -make_outputs -flatten gold gate miter
+sat -verify -seq 8 -set-at 1 in_rst 1 -prove trigger 0 -prove-skip 1 miter

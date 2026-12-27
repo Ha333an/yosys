@@ -200,6 +200,13 @@ struct FsmOpt
 					RTLIL::State si = tr.ctrl_in[i];
 					RTLIL::State sj = tr.ctrl_out[j];
 
+					// An undefined output has some value too. Use zero for the input and
+					// the output, or the transition is lost for both values of the input.
+					if (si <= RTLIL::State::S1 && sj > RTLIL::State::S1) {
+						sj = RTLIL::State::S0;
+						tr.ctrl_out.set(j, sj);
+					}
+
 					if (si > RTLIL::State::S1 || si == sj) {
 						RTLIL::SigSpec tmp(tr.ctrl_in);
 						tmp.remove(i, 1);
