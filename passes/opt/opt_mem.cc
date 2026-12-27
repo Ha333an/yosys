@@ -146,6 +146,7 @@ struct OptMemPass : public Pass {
 									ff.pol_srst = true;
 									ff.sig_srst = port.srst;
 									ff.val_srst = port.srst_value[bidx];
+									ff.ce_over_srst = ff.has_ce && port.ce_over_srst;
 								}
 								ff.sig_d = bit;
 								ff.sig_q = port.data[bidx];

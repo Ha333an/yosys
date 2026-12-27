@@ -1,0 +1,53 @@
+# The register of a read port, for a bit that is constant in the memory:
+# the reset has an effect only if the port is enabled
+read_verilog <<EOT
+module top(input clk, enable, clear, input [1:0] addr, other, output reg [1:0] first, second);
+	reg [1:0] table_a [0:3];
+	initial begin
+		table_a[0] = 2'b10;
+		table_a[1] = 2'b11;
+		table_a[2] = 2'b11;
+		table_a[3] = 2'b10;
+		first = 0;
+		second = 0;
+	end
+	// The enable has priority
+	always @(posedge clk)
+		if (enable) begin
+			if (clear)
+				first <= 0;
+			else
+				first <= table_a[addr];
+		end
+	// The reset has priority
+	always @(posedge clk)
+		if (clear)
+			second <= 0;
+		else if (enable)
+			second <= table_a[other];
+endmodule
+EOT
+hierarchy -top top
+proc
+opt
+memory_dff
+memory_collect
+opt_clean
+select -assert-none t:$dff* t:$sdff*
+design -save input
+
+opt_mem
+select -assert-count 2 t:$dff* t:$sdff* %u
+memory_map
+opt_clean
+rename top gate
+design -stash gate
+design -load input
+memory_map
+opt_clean
+rename top gold
+design -copy-from gate -as gate gate
+miter -equiv -make_outputs -flatten gold gate miter
+hierarchy -top miter
+async2sync
+sat -verify -prove trigger 0 -seq 1 -tempinduct miter
