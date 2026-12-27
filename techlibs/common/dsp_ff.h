@@ -165,6 +165,7 @@ inline void dsp_drop_repeated_ff_bits(Module *module, const pool<IdString> &dsp_
 	SigMap sigmap(module);
 	FfInitVals initvals(&sigmap, module);
 
+	bool changed = false;
 	for (auto cell : module->selected_cells()) {
 		if (!cell->type.in(ID($dff), ID($dffe), ID($sdff), ID($sdffe)) || cell->get_bool_attribute(ID::keep))
 			continue;
@@ -191,7 +192,19 @@ inline void dsp_drop_repeated_ff_bits(Module *module, const pool<IdString> &dsp_
 		ff.remove();
 		rest.emit();
 		module->connect(copies);
+		changed = true;
 	}
+	if (!changed)
+		return;
+
+	// The passes replace the output of a register by its input in the ports
+	// of a DSP: use one name for each bit
+	sigmap.set(module);
+	for (auto cell : module->cells())
+		if (dsp_types.count(cell->type) || cell->type.in(ID($add), ID($sub), ID($mux)))
+			for (auto port : {ID::A, ID::B, ID::C, ID::D})
+				if (cell->hasPort(port))
+					cell->setPort(port, sigmap(cell->getPort(port)));
 }
 
 struct DspFfIndex

@@ -33,3 +33,47 @@ miter -equiv -make_outputs -flatten gold gate miter
 hierarchy -top miter
 opt
 sat -verify -prove trigger 0 -seq 4 miter
+
+# The register of the operand is used twice, and stores its sign bit several times
+design -reset
+read_verilog <<EOT
+module top(input clk, clear, ce, input signed [1:0] a, input signed [2:0] b, input signed [1:0] d, output [23:0] y, output [22:0] z);
+	wire signed [26:0] wide = a;
+	wire signed [15:0] factor = {b, 13'd8191};
+	wire signed [10:0] other = d;
+	reg signed [10:0] delayed = 0;
+	always @(posedge clk)
+		if (ce) begin
+			if (clear)
+				delayed <= 0;
+			else
+				delayed <= other;
+		end
+	wire signed [27:0] sum = wide - delayed;
+	reg signed [27:0] stored = 0;
+	always @(posedge clk)
+		if (ce)
+			stored <= sum;
+	wire signed [22:0] product = stored * factor;
+	assign y = product;
+	assign z = product;
+endmodule
+EOT
+hierarchy -top top
+proc
+design -save input
+synth_xilinx -noiopad
+select -assert-min 1 t:DSP48E1
+techmap -wb -D EQUIV -autoproc -map +/xilinx/cells_sim.v
+flatten
+async2sync
+rename top gate
+design -stash gate
+design -load input
+async2sync
+rename top gold
+design -copy-from gate -as gate gate
+miter -equiv -make_outputs -flatten gold gate miter
+hierarchy -top miter
+opt
+sat -verify -prove trigger 0 -seq 4 miter
