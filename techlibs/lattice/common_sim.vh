@@ -215,7 +215,7 @@ module DPR16X4C (
 	reg [3:0] ram[0:15];
 	integer i;
 	initial begin
-		for (i = 0; i < 15; i = i + 1) begin
+		for (i = 0; i < 16; i = i + 1) begin
 			ram[i] <= conv_initval[4*i +: 4];
 		end
 	end

@@ -384,7 +384,7 @@ module DPR16X4(
 	reg [3:0] mem[0:15];
 	integer i;
 	initial begin
-		for (i = 0; i < 15; i++)
+		for (i = 0; i < 16; i++)
 			mem[i] = parsed_init[i * 4 +: 4];
 	end
 

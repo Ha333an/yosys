@@ -1,0 +1,26 @@
+# All words of the LUT RAM model get their initial value
+read_verilog <<EOT
+module top(input clk, input we, input [3:0] wa, ra, d, output [3:0] q);
+	(* ram_style = "distributed" *) reg [3:0] table16 [0:15];
+	integer i;
+	initial
+		for (i = 0; i < 16; i = i + 1)
+			table16[i] = i ^ 4'd9;
+	always @(posedge clk)
+		if (we)
+			table16[wa] <= d;
+	assign q = table16[ra];
+endmodule
+EOT
+hierarchy -top top
+proc
+design -save start
+synth_nexus -top top
+select -assert-count 1 top/t:DPR16X4
+design -stash mapped
+design -copy-from start -as gold top
+design -copy-from mapped -as gate top
+techmap -autoproc -map +/nexus/cells_sim.v gate
+memory_map gold gate
+miter -equiv -make_outputs -flatten gold gate miter
+sat -verify -seq 2 -set-init-undef -prove trigger 0 miter
