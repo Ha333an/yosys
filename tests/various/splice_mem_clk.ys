@@ -1,0 +1,22 @@
+# The clocks of the memory ports are not spliced
+read_verilog <<EOT
+module top(input clk, input [1:0] wa, wb, ra, input [3:0] da, db, output reg [3:0] q);
+	reg [3:0] store [0:3];
+	always @(posedge clk) begin
+		store[wa] <= da;
+		store[wb] <= db;
+		q <= store[ra];
+	end
+endmodule
+EOT
+prep
+copy top gold
+splice top
+select -assert-min 1 top/t:$slice top/t:$concat %u
+select -assert-none top/t:$mem_v2 %ci:+[WR_CLK] top/t:$concat %i
+memory_map
+opt_clean
+rename top gate
+miter -equiv -make_outputs -flatten gold gate miter
+memory_map miter
+sat -verify -set-init-zero -seq 4 -prove trigger 0 miter

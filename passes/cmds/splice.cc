@@ -194,6 +194,9 @@ struct SpliceWorker
 						continue;
 					if (no_ports.size() > 0 && no_ports.count(conn.first))
 						continue;
+					// One net can be the clock of several memory ports. It must stay the same net.
+					if (cell->is_mem_cell() && conn.first.in(ID::CLK, ID::RD_CLK, ID::WR_CLK))
+						continue;
 					RTLIL::SigSpec sig = sigmap(conn.second);
 					if (!sel_by_cell) {
 						if (!sel_any_bit && !selected_bits.check_all(sig))
