@@ -1,0 +1,20 @@
+# The value of a $bwmux cell is only known if the select signal is known
+read_rtlil <<EOT
+module \top
+  wire width 4 input 1 \a
+  wire width 4 input 2 \b
+  wire input 3 \s
+  wire width 4 output 4 \y
+  cell $bwmux \choose
+    parameter \WIDTH 4
+    connect \A \a
+    connect \B \b
+    connect \S { \s 3'010 }
+    connect \Y \y
+  end
+end
+EOT
+logger -expect log "Eval result: .y = 4'0001" 1
+logger -expect log "Failed to evaluate signal .y: Missing value for .s" 1
+eval -set a 4'b0011 -set b 4'b0100 -set s 1'b0 -show y
+eval -set a 4'b0011 -set b 4'b0100 -show y
