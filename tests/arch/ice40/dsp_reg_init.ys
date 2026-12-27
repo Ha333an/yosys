@@ -1,0 +1,30 @@
+# The registers in the DSP start with zero, as the registers that they replace
+read_verilog <<EOT
+module top(input clk, input [12:0] a, input [2:0] b, output reg [15:0] y, output [15:0] z);
+	reg [12:0] stored = 0;
+	initial y = 0;
+	always @(posedge clk) begin
+		stored <= a;
+		y <= a * b;
+	end
+	assign z = stored * b;
+endmodule
+EOT
+hierarchy -top top
+proc
+design -save input
+synth_ice40 -dsp
+select -assert-count 2 t:SB_MAC16
+techmap -wb -D EQUIV -autoproc -map +/ice40/cells_sim.v
+flatten
+async2sync
+rename top gate
+design -stash gate
+design -load input
+async2sync
+rename top gold
+design -copy-from gate -as gate gate
+miter -equiv -make_outputs -flatten gold gate miter
+hierarchy -top miter
+opt
+sat -verify -prove trigger 0 -seq 1 miter
