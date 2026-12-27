@@ -1,0 +1,58 @@
+# The right-hand side of a write to a part of a memory word is extended to the
+# width of this part, like in an assignment to a part of a vector
+read_verilog <<EOT
+module gold(input clk, input a, input [1:0] i, input signed [0:0] s, input [1:0] x, y, output [7:0] q);
+reg [7:0] w0 = 0, w1 = 0;
+always @(posedge clk)
+	if (a) begin
+		w1[2:0] <= x + y;
+		w1[4:3] <= s;
+		w1[7:5] <= x - y;
+	end else begin
+		w0[2:0] <= x + y;
+		w0[4:3] <= s;
+		w0[7:5] <= x - y;
+	end
+assign q = i[0] ? w1 : w0;
+endmodule
+
+module gate(input clk, input a, input [1:0] i, input signed [0:0] s, input [1:0] x, y, output [7:0] q);
+reg [7:0] mem [0:1];
+initial begin mem[0] = 0; mem[1] = 0; end
+always @(posedge clk) begin
+	mem[a][2:0] <= x + y;
+	mem[a][4:3] <= s;
+	mem[a][7:5] <= x - y;
+end
+assign q = mem[i[0]];
+endmodule
+EOT
+proc
+memory
+opt_clean
+miter -equiv -flatten -make_outputs gold gate miter
+sat -verify -prove trigger 0 -seq 4 -show-ports miter
+
+# The same with a word that does not start at bit 0
+design -reset
+read_verilog <<EOT
+module gold(input clk, input a, input signed [0:0] s, input [1:0] x, y, output [6:4] q);
+reg [6:4] w0 = 0, w1 = 0;
+always @(posedge clk)
+	if (a) w1[6:5] <= s; else w0[6:5] <= s;
+assign q = a ? w1 : w0;
+endmodule
+
+module gate(input clk, input a, input signed [0:0] s, input [1:0] x, y, output [6:4] q);
+reg [6:4] mem [0:1];
+initial begin mem[0] = 0; mem[1] = 0; end
+always @(posedge clk)
+	mem[a][6:5] <= s;
+assign q = mem[a];
+endmodule
+EOT
+proc
+memory
+opt_clean
+miter -equiv -flatten -make_outputs gold gate miter
+sat -verify -prove trigger 0 -seq 4 -show-ports miter

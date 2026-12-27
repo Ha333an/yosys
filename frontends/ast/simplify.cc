@@ -3854,10 +3854,19 @@ skip_dynamic_range_lvalue_expansion:;
 				int width = children[0]->children[1]->range_left - offset + 1;
 				offset -= mem_data_range_offset;
 
-				std::vector<RTLIL::State> padding_x(offset, RTLIL::State::Sx);
+				if (offset >= 0 && width > 0 && offset + width <= mem_width) {
+					// Assign to a part of the data signal, so that the right-hand side
+					// is extended to the width of this part like in any other assignment
+					assign_data = std::make_unique<AstNode>(location, AST_ASSIGN_EQ,
+							std::make_unique<AstNode>(location, AST_IDENTIFIER, std::make_unique<AstNode>(location, AST_RANGE,
+									mkconst_int(location, offset + width - 1, true), mkconst_int(location, offset, true))),
+							children[1]->clone());
+				} else {
+					std::vector<RTLIL::State> padding_x(std::max(offset, 0), RTLIL::State::Sx);
 
-				assign_data = std::make_unique<AstNode>(location, AST_ASSIGN_EQ, std::make_unique<AstNode>(location, AST_IDENTIFIER),
-						std::make_unique<AstNode>(location, AST_CONCAT, mkconst_bits(location, padding_x, false), children[1]->clone()));
+					assign_data = std::make_unique<AstNode>(location, AST_ASSIGN_EQ, std::make_unique<AstNode>(location, AST_IDENTIFIER),
+							std::make_unique<AstNode>(location, AST_CONCAT, mkconst_bits(location, padding_x, false), children[1]->clone()));
+				}
 				assign_data->children[0]->str = id_data;
 				assign_data->children[0]->was_checked = true;
 
