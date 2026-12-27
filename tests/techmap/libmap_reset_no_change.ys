@@ -1,0 +1,44 @@
+# The output must keep its value for a write without a read, also if the reset is active
+
+read_verilog libmap_reset_no_change.v
+proc
+opt
+memory -nomap
+design -save start
+memory_map
+opt_clean
+rename top gold
+design -stash gold
+
+design -load start
+memory_libmap -lib libmap_reset_no_change.lib.txt -logic-cost-ram 1000
+select -assert-count 1 t:ONE_PORT_RAM
+read_verilog -DMODEL libmap_reset_no_change.v
+hierarchy -top top
+proc
+flatten
+memory_map
+opt_clean
+rename top gate
+design -stash gate
+design -copy-from gold -as gold gold
+design -copy-from gate -as gate gate
+miter -equiv -make_outputs -flatten gold gate miter
+sat -verify -set-init-zero -seq 5 -prove trigger 0 miter
+
+design -reset
+design -load start
+memory_libmap -lib libmap_reset_no_change.lib.txt -logic-cost-ram 1000 -D GATE_RDEN
+select -assert-count 1 t:ONE_PORT_RAM
+read_verilog -DMODEL -DGATE_RDEN libmap_reset_no_change.v
+hierarchy -top top
+proc
+flatten
+memory_map
+opt_clean
+rename top gate
+design -stash gate
+design -copy-from gold -as gold gold
+design -copy-from gate -as gate gate
+miter -equiv -make_outputs -flatten gold gate miter
+sat -verify -set-init-zero -seq 5 -prove trigger 0 miter

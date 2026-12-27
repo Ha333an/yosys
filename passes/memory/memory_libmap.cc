@@ -1097,14 +1097,20 @@ void MemMapping::handle_rd_rst() {
 				}
 				if (!pcfg.emu_srst && port.en != State::S1) {
 					if (port.ce_over_srst) {
+						// For no_change ports, the clock enable is also active for a write without a read.
+						// The reset must not happen then.
+						bool clk_en_for_wr = pcfg.rd_en_to_clk_en && pcfg.wr_port != -1 &&
+							pcfg.def->rdwr == RdWrKind::NoChange && !get_wr_implies_rd(pcfg.wr_port, pidx);
 						switch (pcfg.def->rdsrstmode) {
 							case SrstKind::Ungated:
 								pcfg.emu_srst_en_prio = true;
 								break;
 							case SrstKind::GatedClkEn:
-								pcfg.emu_srst_en_prio = !pcfg.rd_en_to_clk_en;
+								pcfg.emu_srst_en_prio = !pcfg.rd_en_to_clk_en || clk_en_for_wr;
 								break;
 							case SrstKind::GatedRdEn:
+								if (clk_en_for_wr)
+									pcfg.rd_en_to_clk_en = false;
 								break;
 							default:
 								log_assert(0);

@@ -1,0 +1,17 @@
+ram block \ONE_PORT_RAM {
+	abits 3;
+	width 4;
+	cost 1;
+	port srsw "A" {
+		clock posedge;
+		clken;
+		rdwr no_change;
+		rdinit zero;
+		ifdef GATE_RDEN {
+			rden;
+			rdsrst zero gated_rden;
+		} else {
+			rdsrst zero gated_clken;
+		}
+	}
+}
