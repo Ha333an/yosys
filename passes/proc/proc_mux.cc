@@ -458,6 +458,15 @@ std::vector<int> parallel_groups(MuxTreeContext ctx, RTLIL::SwitchRule *sw)
 	if (!is_simple_parallel_case(sw, ctx.swpara)) {
 		BitPatternPool pool(sw->signal.size());
 		bool extra_group_for_next_case = false;
+		// With -ifx the patterns are compared with $eqx, so x and z bits in a pattern
+		// can match. Handle them like don't-care bits: that never finds too few overlaps.
+		auto covered = [&](RTLIL::SigSpec pat) {
+			if (ctx.ifxmode)
+				for (int j = 0; j < GetSize(pat); j++)
+					if (pat[j] == State::Sx || pat[j] == State::Sz)
+						pat[j] = State::Sa;
+			return pat;
+		};
 		for (size_t i = 0; i < sw->cases.size(); i++) {
 			RTLIL::CaseRule *cs2 = sw->cases[i];
 			if (i != 0) {
@@ -467,7 +476,7 @@ std::vector<int> parallel_groups(MuxTreeContext ctx, RTLIL::SwitchRule *sw)
 					extra_group_for_next_case = false;
 				}
 				for (auto pat : cs2->compare)
-					if (!pat.is_fully_const() || !pool.has_all(pat))
+					if (!pat.is_fully_const() || !pool.has_all(covered(pat)))
 						pgroups[i] = pgroups[i-1]+1;
 				if (cs2->compare.empty())
 					pgroups[i] = pgroups[i-1]+1;
@@ -477,8 +486,8 @@ std::vector<int> parallel_groups(MuxTreeContext ctx, RTLIL::SwitchRule *sw)
 			for (auto pat : cs2->compare)
 				if (!pat.is_fully_const())
 					extra_group_for_next_case = true;
-				else if (!ctx.ifxmode)
-					pool.take(pat);
+				else
+					pool.take(covered(pat));
 		}
 	}
 	return pgroups;

@@ -1,0 +1,70 @@
+# With -ifx, the first matching item of a case statement has to win as well
+read_verilog <<EOT
+module gold(input [2:0] c, input [1:0] d, output reg p, output reg [1:0] q);
+always @* begin
+	p = 1'b1;
+	if (c == 3'b001)
+		p = 1'b1;
+	q = 2'd0;
+	if (c == 3'b101)
+		q = 2'd1;
+	else if (c[2])
+		q = 2'd2;
+	else if (c[0])
+		q = d;
+end
+endmodule
+
+module gate(input [2:0] c, input [1:0] d, output reg p, output reg [1:0] q);
+always @* begin
+	p = 1'b1;
+	case (c)
+		3'b001: ;
+		3'b001: p = 1'b0;
+	endcase
+	q = 2'd0;
+	casez (c)
+		3'b101: q = 2'd1;
+		3'b1??: q = 2'd2;
+		3'b??1: q = d;
+		3'b0?1: q = 2'd3;
+	endcase
+end
+endmodule
+EOT
+proc -ifx
+miter -equiv -flatten -make_outputs gold gate miter
+sat -verify -prove trigger 0 -show-ports miter
+
+# An item that matches everything, followed by another one
+design -reset
+read_verilog <<EOT
+module top(input [1:0] c, output reg o);
+always @* begin
+	o = 1'b0;
+	casez (c)
+		2'b??: o = 1'b1;
+		2'b1?: o = 1'b0;
+	endcase
+end
+endmodule
+EOT
+proc -ifx
+sat -verify -prove o 1 -show-ports top
+
+# Items that do not overlap still get one $pmux
+design -reset
+read_verilog <<EOT
+module top(input [1:0] c, input [3:0] a, output reg o);
+always @*
+	case (c)
+		2'b00: o = a[0];
+		2'b01: o = a[1];
+		2'b10: o = a[2];
+		default: o = a[3];
+	endcase
+endmodule
+EOT
+proc -ifx
+select -assert-count 1 t:$pmux
+select -assert-count 0 t:$mux
