@@ -1,0 +1,50 @@
+# Comparisons of operands without any bits, with undefined values in the model
+read_rtlil <<EOT
+module \top
+  wire output 1 \eq
+  wire output 2 \ne
+  wire output 3 \eqx
+  wire output 4 \nex
+  cell $eq $1
+    parameter \A_SIGNED 0
+    parameter \B_SIGNED 0
+    parameter \A_WIDTH 0
+    parameter \B_WIDTH 0
+    parameter \Y_WIDTH 1
+    connect \A { }
+    connect \B { }
+    connect \Y \eq
+  end
+  cell $ne $2
+    parameter \A_SIGNED 0
+    parameter \B_SIGNED 0
+    parameter \A_WIDTH 0
+    parameter \B_WIDTH 0
+    parameter \Y_WIDTH 1
+    connect \A { }
+    connect \B { }
+    connect \Y \ne
+  end
+  cell $eqx $3
+    parameter \A_SIGNED 0
+    parameter \B_SIGNED 0
+    parameter \A_WIDTH 0
+    parameter \B_WIDTH 0
+    parameter \Y_WIDTH 1
+    connect \A { }
+    connect \B { }
+    connect \Y \eqx
+  end
+  cell $nex $4
+    parameter \A_SIGNED 0
+    parameter \B_SIGNED 0
+    parameter \A_WIDTH 0
+    parameter \B_WIDTH 0
+    parameter \Y_WIDTH 1
+    connect \A { }
+    connect \B { }
+    connect \Y \nex
+  end
+end
+EOT
+sat -verify -enable_undef -prove eq 1 -prove ne 0 -prove eqx 1 -prove nex 0 top

@@ -67,7 +67,7 @@ bool SatGen::importCell(RTLIL::Cell *cell, int timestep)
 		std::vector<int> undef_b = importUndefSigSpec(cell->getPort(ID::B), timestep);
 		std::vector<int> undef_y = importUndefSigSpec(cell->getPort(ID::Y), timestep);
 		if (is_arith_compare)
-			extendSignalWidth(undef_a, undef_b, cell, true);
+			extendSignalWidth(undef_a, undef_b, cell);
 		else
 			extendSignalWidth(undef_a, undef_b, undef_y, cell, true);
 
@@ -604,7 +604,7 @@ bool SatGen::importCell(RTLIL::Cell *cell, int timestep)
 		if (model_undef && cell->type.in(ID($eqx), ID($nex))) {
 			std::vector<int> undef_a = importUndefSigSpec(cell->getPort(ID::A), timestep);
 			std::vector<int> undef_b = importUndefSigSpec(cell->getPort(ID::B), timestep);
-			extendSignalWidth(undef_a, undef_b, cell, true);
+			extendSignalWidth(undef_a, undef_b, cell);
 			a = ez->vec_or(a, undef_a);
 			b = ez->vec_or(b, undef_b);
 		}
@@ -629,7 +629,7 @@ bool SatGen::importCell(RTLIL::Cell *cell, int timestep)
 			std::vector<int> undef_a = importUndefSigSpec(cell->getPort(ID::A), timestep);
 			std::vector<int> undef_b = importUndefSigSpec(cell->getPort(ID::B), timestep);
 			std::vector<int> undef_y = importUndefSigSpec(cell->getPort(ID::Y), timestep);
-			extendSignalWidth(undef_a, undef_b, cell, true);
+			extendSignalWidth(undef_a, undef_b, cell);
 
 			if (cell->type == ID($eqx))
 				yy.at(0) = ez->AND(yy.at(0), ez->vec_eq(undef_a, undef_b));
@@ -646,7 +646,7 @@ bool SatGen::importCell(RTLIL::Cell *cell, int timestep)
 			std::vector<int> undef_a = importUndefSigSpec(cell->getPort(ID::A), timestep);
 			std::vector<int> undef_b = importUndefSigSpec(cell->getPort(ID::B), timestep);
 			std::vector<int> undef_y = importUndefSigSpec(cell->getPort(ID::Y), timestep);
-			extendSignalWidth(undef_a, undef_b, cell, true);
+			extendSignalWidth(undef_a, undef_b, cell);
 
 			int undef_any_a = ez->expression(ezSAT::OpOr, undef_a);
 			int undef_any_b = ez->expression(ezSAT::OpOr, undef_b);
