@@ -159,7 +159,7 @@ module \$__NX_MAC36X36 (input [35:0] A, input [35:0] B, input [107:0] C, output 
 	);
 endmodule
 
-module \$__NX_PREADD18X18 (input [17:0] A, input [17:0] B, input [17:0] C, input CLK, output [35:0] Y);
+module \$__NX_PREADD18X18 (input [17:0] A, input [17:0] B, input [17:0] C, input CLK, input CEOUT, RSTOUT, output [35:0] Y);
 
 	parameter PIPELINED = 0;
 	parameter A_SIGNED = 0;
@@ -176,6 +176,7 @@ module \$__NX_PREADD18X18 (input [17:0] A, input [17:0] B, input [17:0] C, input
 		.B(B),
 		.C(C),
 		.CLK(CLK),
+		.CEOUT(CEOUT), .RSTOUT(RSTOUT),
 		.SIGNEDA(A_SIGNED ? 1'b1 : 1'b0),
 		.SIGNEDB(B_SIGNED ? 1'b1 : 1'b0),
 		.SIGNEDC(C_SIGNED ? 1'b1 : 1'b0),

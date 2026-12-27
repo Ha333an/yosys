@@ -331,12 +331,13 @@ struct NexusPreadd18 : MatchPattern<NexusPreadd18, NexusPreadd18Match>
 	NexusPreadd18(MatchContext &ctx, const vector<Cell*> &cells) : MatchPattern(ctx, &NexusPreadd18::match_preadd)
 	{
 		for (auto cell : cells) {
-			if (cell->type.in(ID($add), ID($sub)) && GetSize(port(cell, ID::Y)) <= 19 && nusers(port(cell, ID::Y)) == 2)
+			// The pre-adder can't subtract
+			if (cell->type == ID($add) && nusers(port(cell, ID::Y)) == 2)
 				preadd_cells.push_back(cell);
-			if (cell->type.in(ID($mul)) && GetSize(port(cell, ID::Y)) <= 48)
+			if (cell->type == ID($mul) && param(cell, ID::A_SIGNED).as_bool() == param(cell, ID::B_SIGNED).as_bool())
 				for (IdString mul_AB : {ID::A, ID::B})
 					mul_index.add(port(cell, mul_AB)[0], cell);
-			if (cell->type.in(ID($dff), ID($dffe), ID($sdff), ID($sdffe)))
+			if (cell->type.in(ID($dff), ID($dffe), ID($sdff), ID($sdffe)) && param(cell, ID::CLK_POLARITY).as_bool())
 				pipe_ff_index.add(port(cell, ID::D)[0], cell);
 		}
 	}
@@ -355,7 +356,7 @@ struct NexusPreadd18 : MatchPattern<NexusPreadd18, NexusPreadd18Match>
 	{
 		MatchFrame frame(ctx);
 		for (Cell *pipe_ff : candidates(pipe_ff_index.find(port(m.mul, ID::Y)[0]))) {
-			if (nusers(port(m.mul, ID::Y)) != 2)
+			if (nusers(port(m.mul, ID::Y)) != 2 || !pipe_ff_usable(pipe_ff, port(m.mul, ID::Y)))
 				continue;
 			Match n = m;
 			n.pipe_ff = pipe_ff;
@@ -365,54 +366,96 @@ struct NexusPreadd18 : MatchPattern<NexusPreadd18, NexusPreadd18Match>
 		match_none(m, &Match::pipe_ff, &NexusPreadd18::code_accept);
 	}
 
+	// The output register is reset to zero and starts with zero
+	bool pipe_ff_usable(Cell *ff, const SigSpec &mul_y) const
+	{
+		if (port(ff, ID::D) != mul_y)
+			return false;
+		if (ff->type.in(ID($sdff), ID($sdffe)) && !param(ff, ID::SRST_VALUE).is_fully_zero())
+			return false;
+		for (auto bit : port(ff, ID::Q)) {
+			if (!bit.wire || !bit.wire->attributes.has(ID::init))
+				continue;
+			const Const &init = bit.wire->attributes.at(ID::init);
+			if (bit.offset < GetSize(init) && init[bit.offset] == State::S1)
+				return false;
+		}
+		return true;
+	}
+
+	// The cell calculates A * (B + C). The sum has 18 bits.
 	void code_accept(const Match &m)
 	{
-		SigSpec preadd_out = port(m.preadd, ID::Y);
-		IdString actual_mul_AB = {};
+		SigSpec sum = port(m.preadd, ID::Y);
+		bool is_signed = param(m.mul, ID::A_SIGNED).as_bool();
+		bool add_signed = nexus_add_signed(m.preadd);
+		SigSpec sig_B = port(m.preadd, ID::A);
+		SigSpec sig_C = port(m.preadd, ID::B);
 
-		if (GetSize(port(m.mul, ID::A)) >= GetSize(preadd_out) && port(m.mul, ID::A).extract(0, GetSize(preadd_out)) == preadd_out) {
-			actual_mul_AB = ID::A;
-		} else if (GetSize(port(m.mul, ID::B)) >= GetSize(preadd_out) && port(m.mul, ID::B).extract(0, GetSize(preadd_out)) == preadd_out) {
-			actual_mul_AB = ID::B;
-		} else {
+		// Either the sum can't overflow, or it overflows in the same way
+		bool exact = add_signed == is_signed && max(GetSize(sig_B), GetSize(sig_C)) < min(GetSize(sum), 18);
+		if (!exact && GetSize(sum) != 18)
 			return;
+
+		IdString mul_other = {};
+		for (IdString mul_AB : {ID::A, ID::B}) {
+			SigSpec operand = port(m.mul, mul_AB);
+			SigSpec value = sum;
+			if (GetSize(operand) < GetSize(sum))
+				continue;
+			value.extend_u0(GetSize(operand), is_signed);
+			if (operand == value)
+				mul_other = mul_AB == ID::A ? ID::B : ID::A;
 		}
+		if (mul_other == IdString::Null)
+			return;
+
+		SigSpec sig_A = port(m.mul, mul_other);
+		// Don't read removed cells
+		if (GetSize(sig_A) > 18 || !sig_A.extract(sum).empty())
+			return;
+
+		sig_A.extend_u0(18, is_signed);
+		sig_B.extend_u0(18, add_signed);
+		sig_C.extend_u0(18, add_signed);
 
 		Cell *mac = module->addCell(NEW_ID, "$__NX_PREADD18X18");
+		mac->setPort(ID::A, sig_A);
+		mac->setPort(ID::B, sig_B);
+		mac->setPort(ID::C, sig_C);
 
-		IdString mul_other = (actual_mul_AB == ID::A) ? ID::B : ID::A;
-		IdString sgn_AC = (mul_other == ID::A) ? ID::B_SIGNED : ID::A_SIGNED;
-		IdString sgn_B = (mul_other == ID::A) ? ID::A_SIGNED : ID::B_SIGNED;
+		SigSpec sig_Y = module->addWire(NEW_ID, 36);
+		mac->setPort(ID::Y, sig_Y);
+		sig_Y.extend_u0(GetSize(port(m.mul, ID::Y)), is_signed);
 
-		SigSpec sig_A = port(m.preadd, ID::A);
-		SigSpec sig_C = port(m.preadd, ID::B);
-		SigSpec sig_B = port(m.mul, mul_other);
-
-		sig_A.extend_u0(18, false);
-		sig_C.extend_u0(18, false);
-		sig_B.extend_u0(18, false);
-
-		mac->setPort(ID::A, sig_A.extract(0, 18));
-		mac->setPort(ID::C, sig_C.extract(0, 18));
-		mac->setPort(ID::B, sig_B.extract(0, 18));
-
+		SigSpec clk = State::S0, ce = State::S1, rst = State::S0;
 		if (m.pipe_ff) {
-			mac->setPort(ID::Y, port(m.pipe_ff, ID::Q));
-			mac->setPort(ID::CLK, port(m.pipe_ff, ID::CLK));
-			mac->setParam(ID::PIPELINED, State::S1);
-		} else {
-			mac->setPort(ID::Y, port(m.mul, ID::Y));
-			mac->setPort(ID::CLK, State::S0);
-			mac->setParam(ID::PIPELINED, State::S0);
+			clk = port(m.pipe_ff, ID::CLK);
+			if (m.pipe_ff->type.in(ID($dffe), ID($sdffe))) {
+				ce = port(m.pipe_ff, ID::EN);
+				if (!param(m.pipe_ff, ID::EN_POLARITY).as_bool())
+					ce = module->Not(NEW_ID, ce);
+			}
+			if (m.pipe_ff->type.in(ID($sdff), ID($sdffe))) {
+				rst = port(m.pipe_ff, ID::SRST);
+				if (!param(m.pipe_ff, ID::SRST_POLARITY).as_bool())
+					rst = module->Not(NEW_ID, rst);
+			}
 		}
+		mac->setPort(ID::CLK, clk);
+		mac->setPort(ID::CEOUT, ce);
+		mac->setPort(ID::RSTOUT, rst);
+		mac->setParam(ID::PIPELINED, m.pipe_ff ? State::S1 : State::S0);
 
-		mac->setParam(ID::A_SIGNED, m.mul->getParam(sgn_AC));
-		mac->setParam(ID::B_SIGNED, m.mul->getParam(sgn_B));
-		mac->setParam(ID::C_SIGNED, m.mul->getParam(sgn_AC));
+		mac->setParam(ID::A_SIGNED, is_signed ? State::S1 : State::S0);
+		mac->setParam(ID::B_SIGNED, is_signed ? State::S1 : State::S0);
+		mac->setParam(ID::C_SIGNED, is_signed ? State::S1 : State::S0);
 
+		SigSpec old_Y = m.pipe_ff ? port(m.pipe_ff, ID::Q) : port(m.mul, ID::Y);
 		if (m.pipe_ff) autoremove(m.pipe_ff);
 		autoremove(m.mul);
 		autoremove(m.preadd);
+		module->connect(old_Y, sig_Y);
 
 		accept(m);
 	}

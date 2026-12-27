@@ -1,0 +1,25 @@
+# The pre-adder calculates A * (B + C), and can not subtract
+read_verilog <<EOT
+module top(input clk, clear, ce, input [3:0] a, b, c, input signed [3:0] sa, sb, sc,
+		output [8:0] y0, output signed [8:0] y1, output reg [8:0] y2, output [8:0] y3, output [9:0] y4, output [6:0] y5);
+	initial y2 = 0;
+	assign y0 = (a + b) * c;
+	assign y1 = (sa + sb) * sc;
+	always @(posedge clk)
+		if (clear)
+			y2 <= 0;
+		else if (ce)
+			y2 <= (b + c) * a;
+	assign y3 = (a - b) * c;
+	wire [4:0] square = b + c;
+	assign y4 = square * square;
+	// This sum is cut off
+	wire [3:0] cut = a + c;
+	assign y5 = cut * b;
+endmodule
+EOT
+hierarchy -top top
+proc
+equiv_opt -assert -async2sync -map +/nexus/cells_sim.v synth_nexus
+design -load postopt
+select -assert-count 3 t:MULTPREADD18X18
