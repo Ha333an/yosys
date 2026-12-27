@@ -1,0 +1,54 @@
+# A bit that is undefined between two different defined values is not constant
+read_rtlil <<EOT
+module \top
+  wire width 2 input 1 \a
+  wire width 2 \s
+  wire output 2 \y
+  wire output 3 \z
+  cell $pmux $1
+    parameter \WIDTH 1
+    parameter \S_WIDTH 2
+    connect \A 1'x
+    connect \B 2'10
+    connect \S \s
+    connect \Y \y
+  end
+  cell $eq $2
+    parameter \A_SIGNED 0
+    parameter \B_SIGNED 0
+    parameter \A_WIDTH 2
+    parameter \B_WIDTH 2
+    parameter \Y_WIDTH 1
+    connect \A \a
+    connect \B 2'00
+    connect \Y \s [0]
+  end
+  cell $eq $3
+    parameter \A_SIGNED 0
+    parameter \B_SIGNED 0
+    parameter \A_WIDTH 2
+    parameter \B_WIDTH 2
+    parameter \Y_WIDTH 1
+    connect \A \a
+    connect \B 2'11
+    connect \Y \s [1]
+  end
+  cell $and $4
+    parameter \A_SIGNED 0
+    parameter \B_SIGNED 0
+    parameter \A_WIDTH 1
+    parameter \B_WIDTH 1
+    parameter \Y_WIDTH 1
+    connect \A \s [0]
+    connect \B \s [1]
+    connect \Y \z
+  end
+end
+EOT
+copy top gold
+freduce top
+# z is still found to be constant
+opt_clean top
+select -assert-none top/t:$and
+sat -verify -set a 0 -prove y 0 top
+sat -verify -set a 3 -prove y 1 top

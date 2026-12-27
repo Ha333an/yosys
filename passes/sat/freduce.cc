@@ -312,7 +312,13 @@ struct PerformReduction
 
 		bool can_be_set = ez->solve(ez->AND(sat_out[idx], sat_def[idx]));
 		bool can_be_clr = ez->solve(ez->AND(ez->NOT(sat_out[idx]), sat_def[idx]));
-		log_assert(!can_be_set || !can_be_clr);
+		// The search for inputs of the cone changes one input at a time. It misses
+		// inputs if the output is undefined between two different defined values.
+		if (can_be_set && can_be_clr) {
+			if (config.verbose_level == 1)
+				log("      This signal is not constant.\n");
+			return;
+		}
 
 		RTLIL::SigBit value(RTLIL::State::Sx);
 		if (can_be_set)
