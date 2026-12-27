@@ -73,4 +73,9 @@ module _80_nx_cy_alu (A, B, CI, BI, X, Y, CO);
 
    /* End implementation */
    assign X = AA ^ BB;
+
+	// The carry out of a bit is the carry in of the next one
+	generate if (Y_WIDTH > 1)
+		assign CO[Y_WIDTH-2:0] = X[Y_WIDTH-1:1] ^ Y[Y_WIDTH-1:1];
+	endgenerate
 endmodule

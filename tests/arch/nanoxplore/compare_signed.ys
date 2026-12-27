@@ -1,0 +1,10 @@
+# The signed comparison needs more than the last carry
+read_verilog <<EOT
+module top(input signed [4:0] a, input signed [2:0] b, input [5:0] c, d, output [3:0] y, output [3:0] z);
+	assign y = {a < b, a <= b, a > b, a >= b};
+	assign z = {c < d, c <= d, c > d, c >= d};
+endmodule
+EOT
+hierarchy -top top
+proc
+equiv_opt -assert -map +/nanoxplore/cells_sim.v -map +/nanoxplore/cells_sim_l.v synth_nanoxplore -family large -noiopad
