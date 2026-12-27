@@ -561,6 +561,29 @@ namespace {
 		}
 	};
 
+	// Ports that are connected to one clock net by different names get the same
+	// clock signal, since the clocks of ports are compared without a SigMap.
+	void unify_clocks(Mem &mem) {
+		pool<SigSpec> clocks;
+		for (auto &port : mem.rd_ports)
+			if (port.clk_enable)
+				clocks.insert(port.clk);
+		for (auto &port : mem.wr_ports)
+			if (port.clk_enable)
+				clocks.insert(port.clk);
+		if (GetSize(clocks) < 2)
+			return;
+
+		SigMap sigmap(mem.module);
+		dict<SigSpec, SigSpec> net_clock;
+		for (auto &port : mem.wr_ports)
+			if (port.clk_enable)
+				port.clk = net_clock.emplace(sigmap(port.clk), port.clk).first->second;
+		for (auto &port : mem.rd_ports)
+			if (port.clk_enable)
+				port.clk = net_clock.emplace(sigmap(port.clk), port.clk).first->second;
+	}
+
 	Mem mem_from_memory(Module *module, RTLIL::Memory *mem, const MemIndex &index) {
 		std::string memid = mem->name.str();
 		Mem res(module, mem->name, mem->width, mem->start_offset, mem->size);
@@ -633,6 +656,7 @@ namespace {
 				res.wr_ports.push_back(it.second);
 				wr_portid.push_back(it.first);
 			}
+			unify_clocks(res);
 			for (int i = 0; i < GetSize(res.wr_ports); i++) {
 				auto &port = res.wr_ports[i];
 				bool is_compat = port.cell->type == ID($memwr);
@@ -816,6 +840,7 @@ namespace {
 			}
 			res.wr_ports.push_back(mwr);
 		}
+		unify_clocks(res);
 		if (is_compat) {
 			for (int i = 0; i < GetSize(res.wr_ports); i++) {
 				auto &port = res.wr_ports[i];

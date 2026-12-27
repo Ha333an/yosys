@@ -1,0 +1,21 @@
+# Memory ports with different names of the same clock net
+read_verilog <<EOT
+module top(input clk, wa, wb, input [1:0] a, b, r, input [3:0] d, e, output reg [3:0] q, output [3:0] z);
+reg [3:0] mem [0:3];
+always @(posedge clk) begin
+	if (wa) mem[a] <= d;
+	if (wb) mem[b] <= e;
+	q <= mem[r];
+end
+assign z = d & e;
+endmodule
+EOT
+proc
+opt_clean
+# abc9 connects each of the ports to a net of its own
+memory_dff
+abc9 -lut 4
+memory_collect
+select -assert-count 1 t:$mem_v2 r:WR_PRIORITY_MASK=4'b0100 %i
+memory_share
+memory_map
