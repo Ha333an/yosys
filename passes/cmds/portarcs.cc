@@ -315,7 +315,7 @@ struct PortarcsPass : Pass {
 				}
 			}
 		}
-		d->bufNormalize(false);
+		d->bufDenormalize();
 	}
 } PortarcsPass;
 

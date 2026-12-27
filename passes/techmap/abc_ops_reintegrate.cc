@@ -788,6 +788,9 @@ clone_lut:
 	log("ABC RESULTS:          output signals: %8d\n", out_wires);
 
 	design->remove(mapped_mod);
+
+	// The mapping has replaced whatever drove the undefined bits
+	module->bufDenormalize(true);
 }
 
 struct AbcOpsReintegratePass : public Pass {

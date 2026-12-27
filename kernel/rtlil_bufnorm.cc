@@ -88,6 +88,53 @@ struct bit_drive_data_t {
 
 typedef ModWalker::PortBit PortBit;
 
+void RTLIL::Design::bufDenormalize()
+{
+	bufNormalize(false);
+
+	for (auto module : modules())
+		module->bufDenormalize();
+}
+
+void RTLIL::Module::bufDenormalize(bool skip_undef)
+{
+	log_assert(!design || !design->flagBufferedNormalized);
+
+	for (auto cell : cells().to_vector())
+	{
+		if (cell->type == ID($input_port)) {
+			remove(cell);
+		} else if (cell->type == ID($connect)) {
+			SigSpec sig_a = cell->getPort(ID::A);
+			SigSpec sig_b = cell->getPort(ID::B);
+			remove(cell);
+			connect(sig_a, sig_b);
+		} else if (cell->type == ID($buf) && !cell->attributes.has_any() && !cell->name.isPublic()) {
+			SigSpec sig_a = cell->getPort(ID::A);
+			SigSpec sig_y = cell->getPort(ID::Y);
+			SigSpec new_a, new_y, z_y;
+			for (int i = 0; i < GetSize(sig_a); i++) {
+				if (skip_undef && sig_a[i] == State::Sx)
+					continue;
+				// The net of a 'z bit can have another driver
+				if (sig_a[i] == State::Sz) {
+					z_y.append(sig_y[i]);
+					continue;
+				}
+				new_a.append(sig_a[i]);
+				new_y.append(sig_y[i]);
+			}
+			if (GetSize(z_y) == GetSize(sig_y))
+				continue;
+			if (!z_y.empty())
+				addBuf(NEW_ID, Const(State::Sz, GetSize(z_y)), z_y);
+			remove(cell);
+			if (!new_y.empty())
+				connect(new_y, new_a);
+		}
+	}
+}
+
 void RTLIL::Module::bufNormalize()
 {
 	// Since this is kernel code, we only log with yosys_xtrace set to not get

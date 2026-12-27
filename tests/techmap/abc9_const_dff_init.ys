@@ -1,0 +1,74 @@
+# The initial value of a register that is not part of the mapping survives
+read_verilog <<EOT
+module top(input clk, a, b, c, output [2:0] y);
+reg [2:0] q = 3'd2;
+always @(posedge clk)
+	q <= {2'b00, a & b & c};
+assign y = ~q;
+endmodule
+EOT
+proc
+simplemap
+design -save start
+equiv_opt -assert -multiclock abc9 -lut 4
+design -load start
+rename top gold
+design -stash gold
+
+design -load start
+abc9 -lut 4
+select -assert-none t:$buf t:$input_port t:$connect
+opt
+design -copy-from gold -as gold gold
+miter -equiv -flatten -make_outputs gold top miter
+sat -verify -prove trigger 0 -seq 1 -show-ports miter
+
+design -load start
+synth -lut 4 -run begin:check
+design -copy-from gold -as gold gold
+miter -equiv -flatten -make_outputs gold top miter
+sat -verify -prove trigger 0 -seq 1 -show-ports miter
+
+# Writing a file leaves no helper cells behind
+! mkdir -p temp
+design -load start
+write_xaiger2 temp/abc9_const_dff_init.xaig
+select -assert-none t:$buf t:$input_port t:$connect
+opt
+select -assert-count 2 t:$_DFF_P_
+
+# The same if a part of the wire has no driver
+design -reset
+read_rtlil <<EOT
+module \top
+  wire input 1 \clk
+  wire width 2 input 2 \a
+  wire width 3 output 3 \y
+  wire output 4 \z
+  attribute \init 3'x10
+  wire width 3 \q
+  cell $_DFF_P_ $1
+    connect \C \clk
+    connect \D 1'0
+    connect \Q \q [1]
+  end
+  cell $_DFF_P_ $2
+    connect \C \clk
+    connect \D \a [0]
+    connect \Q \q [0]
+  end
+  cell $buf $3
+    parameter \WIDTH 3
+    connect \A { 1'z \q [1:0] }
+    connect \Y \y
+  end
+  cell $_AND_ $4
+    connect \A \a [0]
+    connect \B \a [1]
+    connect \Y \z
+  end
+end
+EOT
+abc9 -lut 4
+opt
+select -assert-count 2 t:$_DFF_P_

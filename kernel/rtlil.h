@@ -1299,6 +1299,8 @@ struct RTLIL::Design : std::enable_shared_from_this<RTLIL::Design>
 
 	bool flagBufferedNormalized = false;
 	void bufNormalize(bool enable=true);
+	// Leave buffer-normalized mode and turn its helper cells back into connections.
+	void bufDenormalize();
 
 	int refcount_modules_;
 	dict<RTLIL::IdString, RTLIL::Module*> modules_;
@@ -1560,6 +1562,9 @@ public:
 	pool<RTLIL::Cell *> pending_deleted_cells;
 	dict<RTLIL::Wire *, pool<RTLIL::Cell *>> buf_norm_connect_index;
 	void bufNormalize();
+	// Turn the helper cells of buffer-normalized mode, which the design has left,
+	// back into connections. With skip_undef, undefined bits get no driver.
+	void bufDenormalize(bool skip_undef=false);
 
 	template<typename T> void rewrite_sigspecs(T &functor);
 	template<typename T> void rewrite_sigspecs2(T &functor);

@@ -446,6 +446,7 @@ struct Abc9Pass : public ScriptPass
 					}
 					else
 						log("Don't call ABC as there is nothing to map.\n");
+					mod->bufDenormalize(true);
 
 					if (cleanup) {
 						log("Removing temp directory.\n");

@@ -1800,23 +1800,6 @@ struct XAigerWriter : AigerWriter {
 	}
 };
 
-// $input_port cells only encode buffer-normalized form, but bufNormalize(false)
-// leaves the cells in the design
-void remove_input_port_cells(Design *design)
-{
-	std::vector<Cell *> to_remove;
-
-	for (auto module : design->modules()) {
-		to_remove.clear();
-		for (auto cell : module->cells())
-			if (cell->type == ID($input_port))
-				to_remove.push_back(cell);
-
-		for (auto cell : to_remove)
-			module->remove(cell);
-	}
-}
-
 struct Aiger2Backend : Backend {
 	Aiger2Backend() : Backend("aiger2", "(experimental) write design to AIGER file")
 	{
@@ -1918,8 +1901,7 @@ struct Aiger2Backend : Backend {
 		// (if not, this will lead to bugs: the buf-normalized
 		// flag must not be kept on past the code that can work
 		// with it)
-		design->bufNormalize(false);
-		remove_input_port_cells(design);
+		design->bufDenormalize();
 	}
 } Aiger2Backend;
 
@@ -1997,8 +1979,19 @@ struct XAiger2Backend : Backend {
 		// (if not, this will lead to bugs: the buf-normalized
 		// flag must not be kept on past the code that can work
 		// with it)
-		design->bufNormalize(false);
-		remove_input_port_cells(design);
+		if (writer.mapping_prep) {
+			// The mapping refers to the kept $buf cells of the top module, they
+			// are turned into connections when it is put back into the design
+			design->bufNormalize(false);
+			for (auto module : design->modules())
+				if (module != top)
+					module->bufDenormalize();
+			for (auto cell : top->cells().to_vector())
+				if (cell->type == ID($input_port))
+					top->remove(cell);
+		} else {
+			design->bufDenormalize();
+		}
 	}
 } XAiger2Backend;
 
