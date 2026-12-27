@@ -238,6 +238,8 @@ struct SpliceWorker
 			module->rename(it.first, NEW_ID);
 
 			RTLIL::Wire *new_port = module->addWire(orig_name, it.first);
+			// The registers drive the old wire
+			new_port->attributes.erase(ID::init);
 			it.first->port_id = 0;
 			it.first->port_input = false;
 			it.first->port_output = false;

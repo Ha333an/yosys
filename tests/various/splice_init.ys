@@ -1,0 +1,22 @@
+# The initial value stays at the register output only
+read_verilog <<EOT
+module top(input clk, input [2:0] a, output [2:0] y, output [5:0] z);
+	reg [2:0] count = 3'd5;
+	always @(posedge clk) begin
+		count[0] <= a[0] ^ count[2];
+		count[1] <= a[1];
+		count[2] <= a[2] & count[0];
+	end
+	assign y = count;
+	assign z = {count[1:0], 1'b0, count};
+endmodule
+EOT
+prep
+simplemap
+copy top gold
+splice -wires top
+select -assert-count 1 top/w:* top/a:init %i
+rename top gate
+miter -equiv -make_outputs -flatten gold gate miter
+sat -verify -seq 1 -prove trigger 0 -set-init-undef miter
+sat -verify -tempinduct -set-init-undef -seq 1 -prove trigger 0 miter
