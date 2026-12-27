@@ -160,7 +160,7 @@ struct XilinxDsp48aPack : MatchPattern<XilinxDsp48aPack, XilinxDsp48aPackMatch>
 		if (preadder_usable(m)) {
 			MatchFrame frame(ctx);
 			for (Cell *preAdd : candidates(preAdd_index.find(m.sigB))) {
-				if (!xilinx_dsp_preadder_fits(*this, preAdd, port(m.dsp, ID::B), 18))
+				if (!dsp_preadder_fits(*this, preAdd, port(m.dsp, ID::B), 18))
 					continue;
 				Match n = m;
 				n.preAdd = preAdd;

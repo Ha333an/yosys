@@ -294,6 +294,9 @@ struct MicrochipDspPack : MatchPattern<MicrochipDspPack, MicrochipDspPackMatch>
 			// Check that remainder of AB is a sign- or zero-extension
 			if (!(port(postAdd, AB).extract_end(GetSize(m.sigP)) == SigSpec(m.sigP[GetSize(m.sigP)-1], GetSize(port(postAdd, AB))-GetSize(m.sigP)) || port(postAdd, AB).extract_end(GetSize(m.sigP)) == SigSpec(State::S0, GetSize(port(postAdd, AB))-GetSize(m.sigP))))
 				continue;
+			if (!dsp_adds_product(*this, postAdd, AB, GetSize(m.sigP), dsp_value_range(port(m.dsp, ID::A), true),
+					dsp_value_range(port(m.dsp, ID::B), true)))
+				continue;
 			Match n = m;
 			n.postAdd = postAdd;
 			n.postAddAB = AB;

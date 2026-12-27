@@ -2,6 +2,7 @@
 #define ICE40_DSP_H
 
 #include "kernel/matcher.h"
+#include "techlibs/common/dsp_ff.h"
 
 YOSYS_NAMESPACE_BEGIN
 
@@ -310,6 +311,10 @@ struct Ice40Dsp : MatchPattern<Ice40Dsp, Ice40DspMatch>
 			int actual_acc_width = GetSize(n.sigCD);
 
 			if ((actual_acc_width > actual_mul_width) && (natural_mul_width > actual_mul_width))
+				return;
+			if (!dsp_adds_product(*this, n.add, n.addAB, GetSize(port(n.add, n.addAB)),
+					dsp_value_range(port(n.mul, ID::A), param(n.mul, ID::A_SIGNED).as_bool()),
+					dsp_value_range(port(n.mul, ID::B), param(n.mul, ID::B_SIGNED).as_bool())))
 				return;
 			// If accumulator, check adder width and signedness
 			if (n.sigCD == n.sigH && (actual_acc_width != actual_mul_width) && (param(n.mul, ID::A_SIGNED).as_bool() != param(n.add, ID::A_SIGNED).as_bool()))

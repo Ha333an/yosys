@@ -1,0 +1,31 @@
+# The adder in the DSP adds the complete product
+read_verilog <<EOT
+module top(input [5:0] a, input [6:0] b, input signed [5:0] sa, input signed [6:0] sb, input [2:0] c,
+		output [13:0] cut, output signed [13:0] scut, output [15:0] zero, output signed [13:0] complete);
+	// Only the lower bits of the product are added
+	wire [10:0] part = a * b;
+	assign cut = part + c;
+	wire signed [10:0] spart = sa * sb;
+	assign scut = spart + $signed(c);
+	// A signed product, extended with zeros
+	wire [12:0] bits = sa * sb;
+	assign zero = bits + c;
+	// This one can use the adder in the DSP
+	assign complete = sa * sb + $signed(c);
+endmodule
+EOT
+hierarchy -top top
+proc
+design -save input
+synth_ice40 -dsp
+techmap -wb -D EQUIV -autoproc -map +/ice40/cells_sim.v
+hierarchy -top top
+proc
+flatten
+opt -full
+rename top gate
+design -stash gate
+design -copy-from input -as gold top
+design -copy-from gate -as gate gate
+miter -equiv -make_outputs -flatten gold gate miter
+sat -verify -prove trigger 0 miter

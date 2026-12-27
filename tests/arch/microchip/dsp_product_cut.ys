@@ -1,0 +1,18 @@
+# The adder in the DSP adds the complete product
+read_verilog <<EOT
+module cut(input [5:0] a, input [6:0] b, input [2:0] c, output [13:0] y);
+	wire [10:0] part = a * b;
+	assign y = part + c;
+endmodule
+module complete(input [5:0] a, input [6:0] b, input [2:0] c, output [13:0] y);
+	assign y = a * b + c;
+endmodule
+EOT
+design -save input
+synth_microchip -top cut -family polarfire -noiopad
+select -assert-count 1 t:MACC_PA
+select -assert-min 1 t:ARI1
+design -load input
+synth_microchip -top complete -family polarfire -noiopad
+select -assert-count 1 t:MACC_PA
+select -assert-none t:ARI1

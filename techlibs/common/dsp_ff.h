@@ -73,6 +73,76 @@ inline bool dsp_is_extension_of(const SigSpec &sig, const SigSpec &low)
 	return high == SigSpec(low[GetSize(low)-1], GetSize(high)) || high == SigSpec(State::S0, GetSize(high));
 }
 
+// Smallest and largest value of a signal
+inline std::pair<int64_t, int64_t> dsp_value_range(const SigSpec &sig, bool is_signed)
+{
+	int size = GetSize(sig);
+	if (is_signed)
+		while (size > 1 && sig[size-1] == sig[size-2])
+			size--;
+	int64_t low = 0, high = 0;
+	for (int i = 0; i < size; i++) {
+		if (sig[i] == State::S0)
+			continue;
+		int64_t weight = int64_t(1) << i;
+		if (is_signed && i == size-1)
+			weight = -weight;
+		if (weight < 0 || sig[i] == State::S1)
+			low += weight;
+		if (weight > 0 || sig[i] == State::S1)
+			high += weight;
+	}
+	return {low, high};
+}
+
+// The post-adder in a DSP adds the complete product.  Check that this is the
+// same as the operand of the adder: its lowest `width' bits are bits of the
+// product, and the others must be the bits that the product has there.
+inline bool dsp_adds_product(const MatchPatternBase &pm, Cell *add, IdString port, int width,
+		std::pair<int64_t, int64_t> a, std::pair<int64_t, int64_t> b)
+{
+	SigSpec operand = pm.port(add, port);
+	operand.extend_u0(GetSize(pm.port(add, ID::Y)), pm.param(add, ID::A_SIGNED).as_bool() && pm.param(add, ID::B_SIGNED).as_bool());
+	if (width >= GetSize(operand))
+		return true;
+	SigSpec rest = operand.extract_end(width);
+	int64_t low = std::min({a.first * b.first, a.first * b.second, a.second * b.first, a.second * b.second});
+	int64_t high = std::max({a.first * b.first, a.first * b.second, a.second * b.first, a.second * b.second});
+	if (rest.is_fully_zero() && low >= 0 && high < int64_t(1) << width)
+		return true;
+	return rest == SigSpec(operand[width-1], GetSize(rest)) &&
+			low >= -(int64_t(1) << (width-1)) && high < int64_t(1) << (width-1);
+}
+
+// The pre-adder has `width' bits: check that a narrower sum does not overflow
+inline bool dsp_preadder_fits(const MatchPatternBase &pm, Cell *cell, const SigSpec &sig, int width)
+{
+	auto range = [](int size, bool is_signed) -> std::pair<int64_t, int64_t> {
+		if (size == 0)
+			return {0, 0};
+		if (is_signed)
+			return {-(int64_t(1) << (size-1)), (int64_t(1) << (size-1)) - 1};
+		return {0, (int64_t(1) << size) - 1};
+	};
+
+	bool is_signed = pm.param(cell, ID::A_SIGNED).as_bool();
+	if (pm.param(cell, ID::B_SIGNED).as_bool() != is_signed)
+		return false;
+	auto [a_low, a_high] = range(GetSize(pm.port(cell, ID::A)), is_signed);
+	auto [b_low, b_high] = range(GetSize(pm.port(cell, ID::B)), is_signed);
+	int64_t low = a_low + (cell->type == ID($add) ? b_low : -b_high);
+	int64_t high = a_high + (cell->type == ID($add) ? b_high : -b_low);
+
+	int y_size = GetSize(pm.port(cell, ID::Y));
+	if (y_size >= width)
+		return true;
+	bool y_signed = sig[y_size] == sig[y_size-1];
+	if (!y_signed && sig[y_size] != State::S0)
+		return false;
+	auto [y_low, y_high] = range(y_size, y_signed);
+	return low >= y_low && high <= y_high;
+}
+
 struct DspFf
 {
 	Cell *cell = nullptr;
