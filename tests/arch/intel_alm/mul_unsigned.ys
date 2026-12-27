@@ -1,0 +1,24 @@
+# Unsigned operands that use all bits of the multiplier
+read_verilog <<EOT
+module top(input [8:0] a, input [4:0] b, input [17:0] c, input [3:0] d, input [26:0] e, input [3:0] f,
+		input signed [8:0] g, input signed [4:0] h, output [13:0] x, output [21:0] y, output [30:0] z, output signed [13:0] w);
+	assign x = a * b;
+	assign y = c * d;
+	assign z = e * f;
+	assign w = g * h;
+endmodule
+EOT
+hierarchy -top top
+proc
+design -save input
+synth_intel_alm -family cyclonev -noiopad -noclkbuf
+select -assert-count 2 t:MISTRAL_MUL9X9
+select -assert-count 1 t:MISTRAL_MUL18X18
+select -assert-count 1 t:MISTRAL_MUL27X27
+techmap -wb -D EQUIV -autoproc -map +/intel_alm/common/alm_sim.v -map +/intel_alm/common/dsp_sim.v -map +/intel_alm/common/misc_sim.v
+rename top gate
+design -stash gate
+design -copy-from input -as gold top
+design -copy-from gate -as gate gate
+miter -equiv -make_outputs -flatten gold gate miter
+sat -verify -prove trigger 0 miter
