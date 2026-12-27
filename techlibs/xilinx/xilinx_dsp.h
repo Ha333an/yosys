@@ -285,12 +285,25 @@ struct XilinxDspPack : MatchPattern<XilinxDspPack, XilinxDspPackMatch>
 		code_ffD(n);
 	}
 
+	bool same_reset(Cell *ff, Cell *other) const
+	{
+		bool has_reset = ff->type.in(ID($sdff), ID($sdffe));
+		if (has_reset != other->type.in(ID($sdff), ID($sdffe)))
+			return false;
+		return !has_reset || (param(ff, ID::SRST_POLARITY) == param(other, ID::SRST_POLARITY) &&
+				port(ff, ID::SRST) == port(other, ID::SRST));
+	}
+
 	// (6) Match 'D' input for DREG
 	void code_ffD(const Match &m)
 	{
 		Match n = m;
 		if (param(n.dsp, ID::DREG).as_int() == 0) {
 			ff_index.absorb_in(*this, n, &Match::ffD, &Match::sigD);
+			// DREG and ADREG share one reset
+			if (n.ffD && n.ffAD && !same_reset(n.ffD, n.ffAD)) {
+				n = m;
+			}
 		}
 		code_ffM(n);
 	}

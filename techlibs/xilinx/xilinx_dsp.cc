@@ -306,6 +306,13 @@ void xilinx_dsp_pack(XilinxDspPack &pm, const XilinxDspPack::Match &m)
 			}
 			else
 				cell->setPort(ID(CEAD), State::S1);
+			if (st.ffAD->type.in(ID($sdff), ID($sdffe))) {
+				bool pol = st.ffAD->getParam(ID::SRST_POLARITY).as_bool();
+				SigSpec S = st.ffAD->getPort(ID::SRST);
+				cell->setPort(ID(RSTD), pol ? S : pm.module->Not(NEW_ID, S));
+			}
+			else
+				cell->setPort(ID(RSTD), State::S0);
 			cell->setParam(ID(ADREG), 1);
 		}
 
