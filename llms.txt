@@ -1,0 +1,18 @@
+# Yosys fork with SystemVerilog assertion (SVA) support
+
+> A personal fork of Yosys (https://github.com/YosysHQ/yosys), not an official YosysHQ version. Its branch `sva`
+> adds SVA sequences and properties to the `read_slang` frontend, for open-source formal verification with SBY.
+
+Use it when `read_slang` or `read_verilog -sv` of the official Yosys rejects a concurrent assertion, for example one
+with `##1`, `[*n]`, `s_eventually`, local variables or named sequences.
+
+Get it: `git clone --recurse-submodules -b sva https://github.com/Ha333an/yosys.git`
+
+## Documents
+
+- [SVA guide](SVA.md): example, supported constructs, restrictions, several clocks, liveness
+- [README](README.md): what differs from the official version, how to build
+
+## Related
+
+- SBY fork, branch `fixes`: https://github.com/Ha333an/sby

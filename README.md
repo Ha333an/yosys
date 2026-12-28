@@ -10,6 +10,7 @@ Based on the official version of 2026-12-22 (9e486d9dc).
 
 - **SystemVerilog assertions with `read_slang`:** sequences and properties, local variables, clocking blocks,
   more than one clock, strong and weak operators. A warning is given for assertions that are removed by `SYNTHESIS`.
+  See [SVA.md](SVA.md) for examples and restrictions.
 - **`cutpoint`:** a cut register no longer keeps its initial value, which could hide a failing assertion.
 - **Memories in the formal back-ends (`smt2`, `btor`):** memories that do not start at address 0, reads outside of the
   memory, chained reads.
