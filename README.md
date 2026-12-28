@@ -15,6 +15,8 @@ Based on the official version of 2026-12-22 (9e486d9dc).
 - **Memories in the formal back-ends (`smt2`, `btor`):** memories that do not start at address 0, reads outside of the
   memory, chained reads.
 - **Asynchronous resets:** `$past` and checks in processes with an asynchronous reset.
+- **Synthesis:** fixes for cases where the result differs from the design, in the DSP mapping of several vendors and in
+  optimisation passes such as `splice`, `freduce`, `abc`, `muxpack`, `proc_mux` and `opt_mem`.
 - **Results of the solvers:** all assertions are listed in the info file of `write_btor`; fixes in `witness` and `smtbmc`.
 - **Other fixes:** `hierarchy` with interfaces, `mutate`, `read_json`.
 
