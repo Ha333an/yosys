@@ -132,7 +132,13 @@ The other modes do not check that such a property is ever satisfied, and `read_s
 A property within one cycle and without any clock is accepted without a warning, and checked without a clock. Give
 every assertion a clock edge, or use `default clocking`.
 
-Two warnings are worth reading:
+**Final blocks:** an assertion in a `final` block, like the macro `ASSERT_FINAL` of some libraries, is meant for the
+end of a simulation, e.g. that a queue is empty then. A proof has no such end, so these assertions are not checked, and
+each one gives a warning. With `read_slang --final-assertions` they are checked in every cycle. Use that only if they
+have to hold at any time: a correct design can fail otherwise. `$test$plusargs` is false in these blocks, and tasks
+like `$display` do nothing.
+
+Two more warnings are worth reading:
 
 - a negated sequence without an upper bound only reports a match of the sequence
 - an assertion is removed because `SYNTHESIS` is defined

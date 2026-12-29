@@ -40,6 +40,9 @@ struct TimingPatternInterpretor
 	virtual void handle_initial_process(
 			const ast::ProceduralBlockSymbol &symbol, const ast::Statement &body) = 0;
 
+	virtual void handle_final_process(
+			const ast::ProceduralBlockSymbol &symbol, const ast::Statement &body) = 0;
+
 	void interpret(const ast::ProceduralBlockSymbol &symbol);
 
 private:

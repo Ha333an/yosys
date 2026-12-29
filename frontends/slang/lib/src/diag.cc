@@ -136,6 +136,7 @@ DiagCode SVANegatedWeakSequence(DiagSubsystem::Netlist, 1205);
 DiagCode SVALocalVariableUnassigned(DiagSubsystem::Netlist, 1208);
 DiagCode IsUnknownAlwaysFalse(DiagSubsystem::Netlist, 1207);
 DiagCode ClockVarUnsupported(DiagSubsystem::Netlist, 1209);
+DiagCode FinalAssertionIgnored(DiagSubsystem::Netlist, 1210);
 DiagCode SVANeverCovered(DiagSubsystem::Netlist, 1206);
 DiagCode ErrorNonconstantArgument(DiagSubsystem::Netlist, 1078);
 DiagCode ReadmemFileNotFound(DiagSubsystem::Netlist, 1079);
@@ -398,6 +399,9 @@ void setup_messages(slang::DiagnosticEngine &engine)
 	engine.setSeverity(ClockVarUnsupported, DiagnosticSeverity::Error);
 	engine.setMessage(IsUnknownAlwaysFalse, "$isunknown is always false here, as undefined values are not modeled");
 	engine.setSeverity(IsUnknownAlwaysFalse, DiagnosticSeverity::Warning);
+
+	engine.setMessage(FinalAssertionIgnored, "assertion in a final block is not checked; use '--final-assertions' to check it in every cycle");
+	engine.setSeverity(FinalAssertionIgnored, DiagnosticSeverity::Warning);
 
 	engine.setMessage(SVALocalVariableUnassigned, "local variable '{}' has no value here, as it isn't assigned before in the same sequence or implication");
 	engine.setSeverity(SVALocalVariableUnassigned, DiagnosticSeverity::Error);

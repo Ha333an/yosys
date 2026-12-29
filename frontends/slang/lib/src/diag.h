@@ -91,6 +91,7 @@ extern slang::DiagCode SVANeverFails;
 extern slang::DiagCode SVALocalVariableUnassigned;
 extern slang::DiagCode ClockVarUnsupported;
 extern slang::DiagCode IsUnknownAlwaysFalse;
+extern slang::DiagCode FinalAssertionIgnored;
 extern slang::DiagCode SVANeverCovered;
 extern slang::DiagCode SVALiveness;
 extern slang::DiagCode SVANegatedWeakSequence;

@@ -158,6 +158,8 @@ void SynthesisSettings::addOptions(slang::CommandLine &cmdLine) {
 				"Don't add implicit -D SYNTHESIS");
 	cmdLine.add("--formal", formal,
 				"Replace the implicit -D SYNTHESIS with -D FORMAL");
+	cmdLine.add("--final-assertions", final_assertions,
+				"Check the assertions in final blocks in every cycle. Without this option they are not checked");
 	cmdLine.add("--blackboxed-module",
 				[this](std::string_view value) {
 					blackboxed_modules.insert(std::string(value));
@@ -1790,6 +1792,8 @@ ir::Value EvalContext::operator()(ast::Expression const &expr)
 						call.arguments()[0]->kind == ast::ExpressionKind::AssertionInstance) {
 					ret = sva_sequence_triggered(*this, call);
 #endif
+				} else if (name == "$test$plusargs" && procedural && procedural->in_final) {
+					ret = ir::Net(Trit::S0).repeat(call.type->getBitstreamWidth());
 				} else if (name == "$signed" || name == "$unsigned") {
 					require(expr, call.arguments().size() == 1);
 					ret = (*this)(*call.arguments()[0]);
@@ -2357,6 +2361,33 @@ public:
 
 		ProceduralContext procedure(netlist, ProcessTiming::initial);
 		body.visit(StatementExecutor(procedure));
+	}
+
+	void handle_final_process(const ast::ProceduralBlockSymbol &symbol, const ast::Statement &body) {
+		if (settings.ignore_assertions.value_or(false))
+			return;
+
+		if (!settings.final_assertions.value_or(false)) {
+			auto warn = [&](const ast::Statement &statement) {
+				netlist.add_diag(diag::FinalAssertionIgnored, statement.sourceRange);
+			};
+			body.visit(ast::makeVisitor(
+				[&](auto &, const ast::ImmediateAssertionStatement &statement) { warn(statement); },
+				[&](auto &, const ast::ConcurrentAssertionStatement &statement) { warn(statement); }));
+			return;
+		}
+
+#ifndef SLANG_NO_YOSYS
+		// Nothing else reads what is assigned here, so only the assertions are left
+		ProceduralContext procedure(netlist, ProcessTiming::implicit);
+		procedure.in_final = true;
+		body.visit(StatementExecutor(procedure));
+		RTLIL::Process *proc = netlist.backend->canvas->addProcess(netlist.backend->new_id());
+		transfer_attrs(netlist, symbol, proc);
+# ifndef SLANG_MUX_LOWERING
+		procedure.copy_case_tree_into(proc->root_case);
+# endif
+#endif
 	}
 
 	void handle(const ast::ProceduralBlockSymbol &symbol)

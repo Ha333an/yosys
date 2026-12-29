@@ -34,13 +34,15 @@ struct InferredMemoryDetector : public TimingPatternInterpretor,
 	hashlib::pool<const ast::Symbol *> memory_candidates;
 	std::function<bool(const ast::InstanceSymbol &sym)> should_dissolve;
 	bool disallow_implicit = false;
+	bool check_final = false;
 
 	InferredMemoryDetector(NetlistContext &netlist, SynthesisSettings &settings,
 			std::function<bool(const ast::InstanceSymbol &sym)> should_dissolve,
 			EvalContext &evalCtx)
 		: TimingPatternInterpretor(settings, (DiagnosticIssuer &)netlist, evalCtx),
 		  netlist(netlist), should_dissolve(should_dissolve),
-		  disallow_implicit(settings.no_implicit_memories.value_or(false))
+		  disallow_implicit(settings.no_implicit_memories.value_or(false)),
+		  check_final(settings.final_assertions.value_or(false))
 	{}
 
 	void process(const ast::Symbol &root)
@@ -224,6 +226,12 @@ struct InferredMemoryDetector : public TimingPatternInterpretor,
 	virtual void handle_initial_process(const ast::ProceduralBlockSymbol &, const ast::Statement &)
 	{
 		// Initial processes have no influence over memory inference
+	}
+
+	virtual void handle_final_process(const ast::ProceduralBlockSymbol &, const ast::Statement &body)
+	{
+		if (check_final)
+			body.visit(*this);
 	}
 
 	void handle(const ast::InstanceSymbol &sym)

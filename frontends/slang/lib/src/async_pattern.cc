@@ -343,7 +343,8 @@ void TimingPatternInterpretor::interpret(const ast::ProceduralBlockSymbol &symbo
 	case ast::ProceduralBlockKind::Initial: handle_initial_process(symbol, symbol.getBody()); break;
 
 	case ast::ProceduralBlockKind::Final:
-		// Final blocks are ignored by synthesis
+		// Final blocks are ignored by synthesis, but they can contain assertions
+		handle_final_process(symbol, symbol.getBody());
 		break;
 
 	default: assert_invariant(false && "unreachable");

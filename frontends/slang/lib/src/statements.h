@@ -734,7 +734,14 @@ public:
 		return ret;
 	}
 
-	void handle(const ast::ExpressionStatement &stmt) { eval(stmt.expr); }
+	void handle(const ast::ExpressionStatement &stmt)
+	{
+		// There is no end of the simulation at which e.g. $display in a final block could run
+		if (context.in_final && ast::CallExpression::isKind(stmt.expr.kind) &&
+				stmt.expr.as<ast::CallExpression>().isSystemCall() && stmt.expr.type->isVoid())
+			return;
+		eval(stmt.expr);
+	}
 
 	void handle(const ast::BlockStatement &blk)
 	{

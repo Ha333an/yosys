@@ -590,6 +590,9 @@ public:
 	// and reinterpret the timing within synchronous/asynchronous branches
 	bool timing_matches_process = true;
 
+	// Is this a final block, whose assertions are checked in every cycle?
+	bool in_final = false;
+
 	EvalContext eval;
 	int effects_priority = 0;
 
@@ -921,6 +924,7 @@ struct SynthesisSettings {
 	std::optional<bool> allow_dual_edge_ff;
 	std::optional<bool> no_synthesis_define;
 	std::optional<bool> formal;
+	std::optional<bool> final_assertions;
 	std::optional<UdpHandleMode> udp_handling;
 	// pass std::less<> to enable transparent lookup
 	std::set<std::string, std::less<>> blackboxed_modules;
