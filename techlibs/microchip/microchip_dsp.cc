@@ -312,8 +312,6 @@ struct MicrochipDspPass : public Pass {
 			if (design->scratchpad_get_bool("microchip_dsp.multonly"))
 				continue;
 
-			dsp_drop_repeated_ff_bits(module, {ID(MACC_PA)});
-
 			{
 				// For more details on PolarFire MACC_PA, consult
 				//   the "PolarFire FPGA Macro Library Guide"

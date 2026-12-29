@@ -22,4 +22,5 @@ hierarchy -top top
 proc
 equiv_opt -assert -async2sync -map +/nexus/cells_sim.v synth_nexus
 design -load postopt
-select -assert-count 3 t:MULTPREADD18X18
+# Upstream only uses the pre-adder for unsigned operands: y0 and y2
+select -assert-count 2 t:MULTPREADD18X18

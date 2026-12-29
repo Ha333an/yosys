@@ -42,7 +42,7 @@ struct InitValWorker
 	dict<RTLIL::SigBit, RTLIL::State> initconst_bits;
 	dict<RTLIL::SigBit, bool> used_bits;
 
-	InitValWorker(Module *module) : module(module), modwalker(module->design), sigmap(modwalker.sigmap)
+	InitValWorker(Module *module) : module(module), sigmap(modwalker.sigmap)
 	{
 		modwalker.setup(module);
 		initvals.set(&modwalker.sigmap, module);
@@ -625,7 +625,7 @@ struct FormalFfPass : public Pass {
 		{
 			for (auto module : design->selected_modules())
 			{
-				ModWalker modwalker(design);
+				ModWalker modwalker;
 				modwalker.setup(module);
 				SigMap &sigmap = modwalker.sigmap;
 				FfInitVals initvals(&modwalker.sigmap, module);

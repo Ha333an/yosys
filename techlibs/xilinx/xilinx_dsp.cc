@@ -821,8 +821,6 @@ struct XilinxDspPass : public Pass {
 			if (family == "xc7")
 				xilinx_simd_pack(module, module->selected_cells());
 
-			dsp_drop_repeated_ff_bits(module, {ID(DSP48E1), ID(DSP48A), ID(DSP48A1)});
-
 			// Match for all features ([ABDMP][12]?REG, pre-adder,
 			// post-adder, pattern detector, etc.) except for CREG
 			if (family == "xc7") {

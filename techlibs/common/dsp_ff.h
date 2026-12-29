@@ -18,8 +18,6 @@
 #define DSP_FF_H
 
 #include "kernel/matcher.h"
-#include "kernel/ff.h"
-#include "kernel/ffinit.h"
 
 YOSYS_NAMESPACE_BEGIN
 
@@ -143,69 +141,22 @@ inline bool dsp_preadder_fits(const MatchPatternBase &pm, Cell *cell, const SigS
 	return low >= y_low && high <= y_high;
 }
 
+inline bool dsp_ff_reads_elsewhere(const MatchPatternBase &pm, Cell *ff, int offset, const SigSpec &sig)
+{
+	SigSpec other = pm.port(ff, ID::D);
+	other.remove(offset, GetSize(sig));
+	for (auto &conn : ff->connections())
+		if (conn.first != ID::D)
+			other.append(pm.port(ff, conn.first));
+	return !other.extract(sig).empty();
+}
+
 struct DspFf
 {
 	Cell *cell = nullptr;
 	SigSpec sig = {};
 	SigBit clock = {};
 };
-
-// Store each bit only once in a register.  A sign-extended result repeats its
-// sign bit; the registers in the DSP provide this bit once, and the other bits
-// would be left without a driver.
-inline void dsp_drop_repeated_ff_bits(Module *module, const pool<IdString> &dsp_types)
-{
-	bool has_dsp = false;
-	for (auto cell : module->cells())
-		if (dsp_types.count(cell->type))
-			has_dsp = true;
-	if (!has_dsp)
-		return;
-
-	SigMap sigmap(module);
-	FfInitVals initvals(&sigmap, module);
-
-	bool changed = false;
-	for (auto cell : module->selected_cells()) {
-		if (!cell->type.in(ID($dff), ID($dffe), ID($sdff), ID($sdffe)) || cell->get_bool_attribute(ID::keep))
-			continue;
-		FfData ff(&initvals, cell);
-		dict<std::pair<SigBit, std::pair<State, State>>, SigBit> stored;
-		std::vector<int> bits;
-		SigSig copies;
-		for (int i = 0; i < ff.width; i++) {
-			SigBit d = sigmap(ff.sig_d[i]), q = ff.sig_q[i];
-			State srst = ff.has_srst ? ff.val_srst[i] : State::Sx;
-			auto key = std::make_pair(d, std::make_pair(ff.val_init[i], srst));
-			auto it = stored.find(key);
-			if (it == stored.end() || !d.wire || !q.wire || q.wire->get_bool_attribute(ID::keep)) {
-				stored[key] = q;
-				bits.push_back(i);
-			} else {
-				copies.first.append(q);
-				copies.second.append(it->second);
-			}
-		}
-		if (copies.first.empty())
-			continue;
-		FfData rest = ff.slice(bits);
-		ff.remove();
-		rest.emit();
-		module->connect(copies);
-		changed = true;
-	}
-	if (!changed)
-		return;
-
-	// The passes replace the output of a register by its input in the ports
-	// of a DSP: use one name for each bit
-	sigmap.set(module);
-	for (auto cell : module->cells())
-		if (dsp_types.count(cell->type) || cell->type.in(ID($add), ID($sub), ID($mux)))
-			for (auto port : {ID::A, ID::B, ID::C, ID::D})
-				if (cell->hasPort(port))
-					cell->setPort(port, sigmap(cell->getPort(port)));
-}
 
 struct DspFfIndex
 {
@@ -318,11 +269,7 @@ struct DspFfIndex
 				continue;
 			if (pm.port(ff, ID::D).extract(offset, GetSize(argD)) != argD)
 				continue;
-			// The other bits of the register must not store bits of argD as well,
-			// since only the registered value is available later
-			SigSpec other = pm.port(ff, ID::D);
-			other.remove(offset, GetSize(argD));
-			if (!other.extract(argD).empty())
+			if (dsp_ff_reads_elsewhere(pm, ff, offset, argD))
 				continue;
 			// Check that reset value, if present, is fully 0.
 			if (ff->type.in(ID($sdff), ID($sdffe)) && !pm.param(ff, ID::SRST_VALUE).extract(offset, GetSize(argD)).is_fully_zero())

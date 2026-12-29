@@ -19,16 +19,15 @@ endmodule
 
 module madd_pre (
 	input  bit         clk, rst,
-	input  bit [16:0]  a, d,
-	input  bit [17:0]  b, c,
+	input  bit [17:0]  a, b, c, d,
 	output bit [47:0]  p
 );
-	bit [16:0] a_r, d_r; bit [17:0] b_r, c_r; bit [47:0] m_r, p_r;
+	bit [17:0] a_r, b_r, c_r, d_r; bit [47:0] m_r, p_r;
 	always_ff @(posedge clk) begin
 		if (rst) begin a_r<=0; b_r<=0; c_r<=0; d_r<=0; m_r<=0; p_r<=0; end
 		else begin
 			a_r<=a; b_r<=b; c_r<=c; d_r<=d;
-			m_r <= 48'((a_r + d_r) * b_r);
+			m_r <= 48'((a_r - d_r) * b_r);
 			p_r <= 48'(m_r + 48'(c_r));
 		end
 	end
