@@ -52,6 +52,8 @@ fifo_count.sv
 
 Run it with `sby -f fifo_count.sby`.
 
+`read_slang` is built in. The line `plugin -i slang` of scripts for the separate plugin is not needed, but accepted.
+
 ## What is supported
 
 **Statements:** `assert property`, `assume property`, `restrict property`, `cover property` and `cover sequence`, with
