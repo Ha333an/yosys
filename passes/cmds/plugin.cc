@@ -40,6 +40,12 @@ std::map<std::string, void*> loaded_python_plugins;
 #endif
 std::map<std::string, std::string> loaded_plugin_aliases;
 
+// Is this a plugin that is part of this Yosys?
+static bool is_built_in(const std::string &filename)
+{
+	return (filename == "slang" || filename == "slang.so") && pass_register.count("read_slang");
+}
+
 #ifdef YOSYS_ENABLE_PLUGINS
 
 static constexpr const char *path_delimiters = fs::path::preferred_separator == '\\' ? ";" : ":" ;
@@ -107,6 +113,9 @@ void load_plugin(std::string filename, std::vector<std::string> aliases)
 			// Otherwise we assume it's a native plugin
 			void *hdl = dlopen(filename.c_str(), RTLD_LAZY|RTLD_LOCAL);
 
+			bool file_exists = fs::exists(filename);
+			std::string error = hdl == nullptr ? dlerror() : "";
+
 			// We were unable to open the file, try to do so from plugin search
 			// paths
 			if (hdl == nullptr && orig_filename.find('/') == std::string::npos) {
@@ -120,11 +129,18 @@ void load_plugin(std::string filename, std::vector<std::string> aliases)
 					if (hdl != nullptr) {
 						break;
 					}
+					error = dlerror();
+					file_exists |= fs::exists(potential_path);
 				}
 			}
 
+			if (hdl == nullptr && !file_exists && is_built_in(orig_filename)) {
+				log("Plugin `%s' is built into this Yosys, there is nothing to load.\n", orig_filename);
+				return;
+			}
+
 			if (hdl == nullptr)
-				log_cmd_error("Can't load module `%s': %s\n", filename, dlerror());
+				log_cmd_error("Can't load module `%s': %s\n", filename, error);
 
 			loaded_plugins[orig_filename] = hdl;
 			Pass::init_register();
@@ -135,8 +151,13 @@ void load_plugin(std::string filename, std::vector<std::string> aliases)
 		loaded_plugin_aliases[alias] = orig_filename;
 }
 #else
-void load_plugin(std::string, std::vector<std::string>)
+void load_plugin(std::string filename, std::vector<std::string>)
 {
+	if (is_built_in(filename)) {
+		log("Plugin `%s' is built into this Yosys, there is nothing to load.\n", filename);
+		return;
+	}
+
 	log_error(
 		"\n  This version of Yosys cannot load plugins at runtime.\n"
 		"  Some plugins may have been included at build time.\n"
@@ -161,7 +182,8 @@ struct PluginPass : public Pass {
 		log("Load and list loaded plugins.\n");
 		log("\n");
 		log("    -i <plugin_filename>\n");
-		log("        Load (install) the specified plugin.\n");
+		log("        Load (install) the specified plugin. Nothing is done for a plugin that\n");
+		log("        is not found, but is built into this Yosys (slang).\n");
 		log("\n");
 		log("    -a <alias_name>\n");
 		log("        Register the specified alias name for the loaded plugin\n");
